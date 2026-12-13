@@ -114,6 +114,12 @@ A truncated record, malformed response envelope or interrupted in-flight exchang
 
 `NfsV4Attr` numeric constants for fileid, file counts and several times now match [RFC 7531](https://www.rfc-editor.org/rfc/rfc7531). Recompile callers that inlined older constant values.
 
+### NFSv4.1 CREATE_SESSION fields (XDR only)
+
+The internal [channel codec](../src/NfsSharp.Protocol/NfsV41CreateSessionChannels.cs) covers the adjacent forechannel and backchannel `channel_attrs4` fields shared by the request and success result in [RFC 8881 §18.36](https://www.rfc-editor.org/rfc/rfc8881#section-18.36). [Literal XDR fixtures](../tests/NfsSharp.Tests/NfsV41CreateSessionChannelsTests.cs) check the six unsigned counts per channel, the optional RDMA depth (absent and zero are different), and the position of the next field.
+
+Separate offer checks reject increased sizes or depth and changed backchannel operation or request counts. Forechannel counts may be adjusted. As a local policy, a reply cannot add a depth where none was offered. These checks do not establish that the negotiated resources are usable. No complete CREATE_SESSION exchange, RDMA transport, callback service or real v4.1 session was tested. The public version gate remains in place.
+
 ### NFSv4.1 slot policy (local tests only)
 
 The [single-slot policy](../src/NfsSharp.Client/NfsV41SingleSlot.cs) is **not connected to the public client**. It models one forechannel slot per newly negotiated session. [Deterministic tests](../tests/NfsSharp.Tests/NfsV41SingleSlotTests.cs) use synthetic completions, not RPCs. They do not verify a server, transport, authentication mode, session creation, reconnect or exactly-once execution.
