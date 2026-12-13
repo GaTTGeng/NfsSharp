@@ -39,6 +39,19 @@ public sealed class NfsV40IntegrationTests
             Assert.Equal(NfsV4FType.Reg, entry.Attributes!.Type);
             Assert.NotEqual(0UL, entry.Attributes.Fileid);
 
+            const string literal = @"a\b";
+            await LiteralDirectoryAsync(client, name, literal, NfsV4Op.Create, ct);
+            try
+            {
+                var listing = await client.ReadDirAsync(dir, ct);
+                Assert.Contains(listing, item => item.Name == literal && item.Attributes?.Type == NfsV4FType.Dir);
+                Assert.Contains(listing, item => item.Name == "data");
+            }
+            finally
+            {
+                await LiteralDirectoryAsync(client, name, literal, NfsV4Op.Remove, ct);
+            }
+
             Assert.Equal(4, await client.OpenWriteCloseAsync(path, 0, "test"u8.ToArray(), NfsWriteStableHow.FileSync, ct));
             Assert.Equal(2, await client.WriteAsync(path, 2, "xt"u8.ToArray(), NfsWriteStableHow.FileSync, ct));
             Assert.Equal("text"u8.ToArray(), await client.ReadAsync(path, 0, 10, ct));
@@ -64,5 +77,34 @@ public sealed class NfsV40IntegrationTests
             }
             await client.RemoveAsync("/export", name, ct);
         }
+    }
+
+    // Seed and remove the exact wire component in our private MEM directory.
+    // High-level mutation APIs intentionally reject backslashes in input names.
+    private static async Task LiteralDirectoryAsync(NfsV4Client client, string parent, string leaf,
+        NfsV4Op op, CancellationToken ct)
+    {
+        static NfsV4Operation Lookup(string component)
+        {
+            var args = new XdrWriter();
+            args.Str(component);
+            return new() { Op = NfsV4Op.Lookup, Args = args.ToArray() };
+        }
+
+        var args = new XdrWriter();
+        if (op == NfsV4Op.Create) args.UInt((uint)NfsV4FType.Dir);
+        args.Str(leaf);
+        if (op == NfsV4Op.Create)
+        {
+            NfsV4Bitmap.Of().Encode(args);
+            args.UInt(0);
+        }
+        var response = await client.CompoundAsync(new()
+        {
+            Tag = "literal-entry",
+            Operations = [new() { Op = NfsV4Op.PutRootFh }, Lookup("export"), Lookup(parent),
+                new() { Op = op, Args = args.ToArray() }]
+        }, ct);
+        Assert.Equal(0u, response.Status);
     }
 }

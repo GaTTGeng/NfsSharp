@@ -279,6 +279,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     }
 
     /// <summary>Enumerate READDIR pages using the directory handle, cookie and verifier.</summary>
+    /// <remarks>Returned names are literal server components. A backslash is not a separator here, unlike in input paths.</remarks>
     public async Task<List<NfsV4DirEntry>> ReadDirAsync(string path, CancellationToken ct)
     {
         var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
@@ -310,7 +311,8 @@ public sealed class NfsV4Client : IAsyncDisposable
                 if (cookie <= 2 || !seen.Add(cookie) || entries.Count >= 1_000_000)
                     throw new NfsException("Invalid NFSv4 READDIR cookie or entry limit exceeded.");
                 var name = page.Str();
-                ValidateName(name);
+                if (IsInvalidComponent(name))
+                    throw new NfsException("Invalid NFSv4 READDIR component.");
                 var attr = DecodeAttributes(page, DirectoryAttributes);
                 entries.Add(new NfsV4DirEntry { Cookie = cookie, Name = name, Attributes = attr });
             }
@@ -969,9 +971,12 @@ public sealed class NfsV4Client : IAsyncDisposable
                ?? throw new NfsException($"Unable to resolve NFS server: {server}");
     }
 
+    private static bool IsInvalidComponent(string name) =>
+        string.IsNullOrEmpty(name) || name is "." or ".." || name.Contains('/') || name.Contains('\0');
+
     private static void ValidateName(string name)
     {
-        if (string.IsNullOrEmpty(name) || name is "." or ".." || name.IndexOfAny(['/', '\\', '\0']) >= 0)
+        if (IsInvalidComponent(name) || name.Contains('\\'))
             throw new NfsException("Expected a single NFSv4 path component.");
     }
 

@@ -198,6 +198,37 @@ public sealed class NfsV40ConformanceTests
     })),
     Call("readdir", PutFh, new(26, Page(4, 27), w => { w.ULong(27); w.Bool(false); w.Bool(true); })));
 
+    [Fact]
+    public Task ReadDirPreservesLiteralBackslashesAndFollowingEntries() => Session(async (client, ct) =>
+    {
+        var entries = await client.ReadDirAsync("/export", ct);
+        Assert.Equal([@"a\b", "next"], entries.Select(entry => entry.Name));
+    }, DirectoryPage(@"a\b", "next"));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("a/b")]
+    [InlineData("a\0b")]
+    public Task ReadDirRejectsInvalidReturnedComponents(string name) => Session(async (client, ct) =>
+    {
+        await Assert.ThrowsAsync<NfsException>(() => client.ReadDirAsync("/export", ct));
+    }, DirectoryPage(name));
+
+    private static Exchange DirectoryPage(params string[] names) =>
+        Call("readdir", Root, Export, GetFh, new(26, Page(0, 0), w =>
+        {
+            w.ULong(27);
+            ulong cookie = 3;
+            foreach (var name in names)
+            {
+                w.Bool(true); w.ULong(++cookie); w.Str(name);
+                w.UInt(0); w.UInt(0); // Empty attribute bitmap and values.
+            }
+            w.Bool(false); w.Bool(true);
+        }));
+
     private static Action<XdrReader> Page(ulong cookie, ulong verifier) => r =>
     {
         Assert.Equal(cookie, r.ULong());
@@ -388,6 +419,7 @@ public sealed class NfsV40ConformanceTests
     {
         await Assert.ThrowsAsync<NfsException>(() => client.GetAttributesAsync("/export/../other", ct));
         await Assert.ThrowsAsync<NfsException>(() => client.RemoveAsync("/export", "a/b", ct));
+        await Assert.ThrowsAsync<NfsException>(() => client.RemoveAsync("/export", @"a\b", ct));
         await Assert.ThrowsAsync<NfsException>(() => client.CreateAsync("/export", "file", NfsV4FType.Lnk, null, ct));
         await Assert.ThrowsAsync<NfsException>(() =>
             client.CreateAsync("/export", "file", NfsV4FType.Reg, new() { Uid = 1 }, ct));
