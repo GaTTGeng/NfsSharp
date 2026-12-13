@@ -168,8 +168,11 @@ public sealed class NfsV40ConformanceTests
         {
             Tag = "raw", Operations = [new() { Op = NfsV4Op.PutRootFh }, new() { Op = NfsV4Op.GetFh }]
         }, ct);
-        Assert.Equal(13u, raw.Status);
-        Assert.Single(raw.Results);
+        Assert.Equal(10008u, raw.Status); // NFS4ERR_DELAY
+        var failed = Assert.Single(raw.Results);
+        Assert.Equal(NfsV4Op.PutRootFh, failed.Op);
+        Assert.Equal(raw.Status, failed.Status);
+        Assert.Null(failed.Data);
     },
     Call("getattr", Root, Export with { Error = 2 }, Leaf, new(9, FileMask)),
     Call("getattr", Root, Export, Leaf, new(9, FileMask, w =>
@@ -180,7 +183,7 @@ public sealed class NfsV40ConformanceTests
         a.ULong(1); a.UInt(0); a.ULong(2); a.UInt(300);
         w.Opaque(a.ToArray());
     })),
-    Call("raw", Root with { Error = 13 }, GetFh));
+    Call("raw", Root with { Error = 10008 }, GetFh));
 
     [Fact]
     public Task DirectoryPagesCarryTheVerifierAndDirectoryHandle() => Session(async (client, ct) =>
@@ -190,13 +193,26 @@ public sealed class NfsV40ConformanceTests
         Assert.Equal(51UL, entry.Attributes!.Fileid);
         Assert.Equal("file", entry.Name);
     },
-    Call("readdir", Root, Export, GetFh, new(26, Page(0, 0), w =>
-    {
-        w.ULong(27); w.Bool(true); w.ULong(4); w.Str("file");
-        w.UInt(1); w.UInt(0x100002); w.UInt(12); w.UInt(1); w.ULong(51);
-        w.Bool(false); w.Bool(false);
-    })),
+    FirstDirectoryPage(),
     Call("readdir", PutFh, new(26, Page(4, 27), w => { w.ULong(27); w.Bool(false); w.Bool(true); })));
+
+    [Fact]
+    public Task StaleDirectoryHandleFailsTheWholeListingButNotTheConnection() => Session(async (client, ct) =>
+    {
+        var failure = await Assert.ThrowsAsync<NfsException>(() => client.ReadDirAsync("/export", ct));
+        Assert.Equal(70u, failure.Status); // NFS4ERR_STALE
+        Assert.Contains("op[0] Putfh", failure.Message);
+        Assert.Equal("fresh", Assert.Single(await client.ReadDirAsync("/export", ct)).Name);
+    }, FirstDirectoryPage(), Call("readdir", PutFh with { Error = 70 }, new(26, Page(4, 27))),
+        DirectoryPage("fresh"));
+
+    private static Exchange FirstDirectoryPage() =>
+        Call("readdir", Root, Export, GetFh, new(26, Page(0, 0), w =>
+        {
+            w.ULong(27); w.Bool(true); w.ULong(4); w.Str("file");
+            w.UInt(1); w.UInt(0x100002); w.UInt(12); w.UInt(1); w.ULong(51);
+            w.Bool(false); w.Bool(false);
+        }));
 
     [Fact]
     public Task ReadDirPreservesLiteralBackslashesAndFollowingEntries() => Session(async (client, ct) =>
@@ -263,9 +279,7 @@ public sealed class NfsV40ConformanceTests
         Assert.Equal(4u, r.UInt());
         Assert.Equal(493u, r.UInt());
     }, error == 0 ? w => { Change(w); w.UInt(0); } : null, error)),
-    Call("rename", Root, Export, new(32), Root, Export, new(15, r => Assert.Equal("dir", r.Str())),
-        new(29, r => { Assert.Equal("a", r.Str()); Assert.Equal("b", r.Str()); },
-            error == 0 ? w => { Change(w); Change(w); } : null, error)),
+    Rename(error),
     Call("remove", Root, Export, new(28, r => Assert.Equal("dir", r.Str()), error == 0 ? Change : null, error)),
     Call("secinfo", Root, Export, new(33, r => Assert.Equal("file", r.Str()),
         error == 0 ? w => { w.UInt(1); w.UInt(1); } : null, error)),
@@ -276,6 +290,21 @@ public sealed class NfsV40ConformanceTests
         Assert.Equal(3u, r.UInt());
     }, error == 0 ? w => { w.Bool(true); w.Opaque([6]); } : null, error)),
     Call("write", Root, Export, Leaf, Write(new byte[16], error)));
+
+    [Fact]
+    public Task SaveFhFailureStopsRenameBeforeTheTargetLookup() => Session(async (client, ct) =>
+    {
+        var failure = await Assert.ThrowsAsync<NfsException>(() =>
+            client.RenameAsync("/export", "a", "/export/dir", "b", ct));
+        Assert.Equal(10018u, failure.Status); // NFS4ERR_RESOURCE
+        Assert.Contains("op[2] SaveFh", failure.Message);
+        Assert.Equal("a", Assert.Single(await client.ReadDirAsync("/export", ct)).Name);
+    }, Rename(saveError: 10018), DirectoryPage("a"));
+
+    private static Exchange Rename(uint error = 0, uint saveError = 0) =>
+        Call("rename", Root, Export, new(32, Error: saveError), Root, Export, new(15, r => Assert.Equal("dir", r.Str())),
+            new(29, r => { Assert.Equal("a", r.Str()); Assert.Equal("b", r.Str()); },
+                error == 0 ? w => { Change(w); Change(w); } : null, error));
 
     private static readonly byte[] Payload = [6, 7];
     private static readonly byte[] Initial = Enumerable.Repeat((byte)2, 16).ToArray();
@@ -289,7 +318,7 @@ public sealed class NfsV40ConformanceTests
         Assert.Equal(Payload, r.Opaque());
     }, error == 0 ? w => { w.UInt(2); w.UInt(2); w.ULong(11); } : null, error);
 
-    private static Exchange Open(bool create, bool confirm, uint error = 0) =>
+    private static Exchange Open(bool create, bool confirm, uint error = 0, uint handleError = 0) =>
         Call("open", Root, Export, new(18, r =>
         {
             Assert.Equal(0u, r.UInt());
@@ -310,7 +339,7 @@ public sealed class NfsV40ConformanceTests
         }, error == 0 ? w =>
         {
             w.FixedBytes(Initial); Change(w); w.UInt(confirm ? 2u : 0u); w.UInt(0); w.UInt(0);
-        } : null, error), GetFh);
+        } : null, error), handleError == 0 ? GetFh : new(10, Error: handleError));
 
     private static Exchange Close(byte[] state, uint sequence, uint error = 0) =>
         Call("close", PutFh, new(4, r =>
@@ -318,6 +347,27 @@ public sealed class NfsV40ConformanceTests
             Assert.Equal(sequence, r.UInt());
             Assert.Equal(state, r.FixedBytes(16));
         }, error == 0 ? w => w.FixedBytes(new byte[16]) : null, error));
+
+    [Fact]
+    public Task GuardedOpenCollisionSkipsGetFhAndKeepsTheConnection() => Session(async (client, ct) =>
+    {
+        var failure = await Assert.ThrowsAsync<NfsException>(() =>
+            client.CreateAsync("/export", "file", NfsV4FType.Reg, null, ct));
+        Assert.Equal(17u, failure.Status); // NFS4ERR_EXIST
+        Assert.Contains("op[2] Open", failure.Message);
+        Assert.Equal("file", Assert.Single(await client.ReadDirAsync("/export", ct)).Name);
+    }, Open(true, false, error: 17), DirectoryPage("file"));
+
+    [Fact]
+    public Task GetFhFailureAfterSuccessfulOpenRetiresTheConnection() => Session(async (client, ct) =>
+    {
+        var failure = await Assert.ThrowsAsync<NfsException>(() =>
+            client.OpenWriteCloseAsync("/export/file", 12, Payload, NfsWriteStableHow.FileSync, ct));
+        Assert.Equal(10006u, failure.Status); // NFS4ERR_SERVERFAULT
+        Assert.Contains("op[3] GetFh", failure.Message);
+        var retired = await Assert.ThrowsAsync<NfsException>(() => client.ReadDirAsync("/export", ct));
+        Assert.Contains("not established", retired.Message);
+    }, Open(false, false, handleError: 10006));
 
     [Fact]
     public Task GuardedCreationWithoutConfirmationUsesFirstCloseSequence() =>

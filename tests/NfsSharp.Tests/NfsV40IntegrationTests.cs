@@ -79,6 +79,61 @@ public sealed class NfsV40IntegrationTests
         }
     }
 
+    [NfsV40IntegrationFact]
+    public async Task GaneshaMem_ContinuesByHandleAndMovesBetweenDirectories()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        const int maxCount = 1024;
+        await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 0,
+            new NfsClientOptions { PortmapPort = 0, UsePrivilegedSourcePort = false, ReaddirCount = maxCount }, ct);
+
+        var name = $"move-{Guid.NewGuid():N}";
+        var dir = "/export/" + name;
+        // The ASCII names alone exceed maxcount, forcing at least one continuation.
+        var children = Enumerable.Range(0, 7).Select(i => $"{i}-{new string('x', 150)}").ToArray();
+        Assert.True(children.Sum(child => child.Length) > maxCount);
+        var target = dir + "/" + children[0];
+
+        await client.CreateAsync("/export", name, NfsV4FType.Dir, NfsSetAttributes.DirectoryDefault, ct);
+        try
+        {
+            foreach (var child in children)
+                await client.CreateAsync(dir, child, NfsV4FType.Dir, NfsSetAttributes.DirectoryDefault, ct);
+            await client.CreateAsync(dir, "data", NfsV4FType.Reg, null, ct);
+            Assert.Equal(4, await client.OpenWriteCloseAsync(dir + "/data", 0, "move"u8.ToArray(),
+                NfsWriteStableHow.FileSync, ct));
+
+            var before = await client.ReadDirAsync(dir, ct);
+            Assert.Equal(children.Append("data").Order(), before.Select(item => item.Name).Order());
+            var fileId = Assert.Single(before, item => item.Name == "data").Attributes!.Fileid;
+            Assert.NotEqual(0UL, fileId);
+
+            await client.RenameAsync(dir, "data", target, "moved", ct);
+            var after = await client.ReadDirAsync(dir, ct);
+            Assert.Equal(children.Order(), after.Select(item => item.Name).Order());
+            var moved = Assert.Single(await client.ReadDirAsync(target, ct));
+            Assert.Equal("moved", moved.Name);
+            Assert.Equal(fileId, moved.Attributes!.Fileid);
+            Assert.Equal("move"u8.ToArray(), await client.ReadAsync(target + "/moved", 0, 4, ct));
+        }
+        finally
+        {
+            // Only the known leaves under the private directory this run created.
+            await RemoveIfPresent(target, "moved");
+            await RemoveIfPresent(dir, "data");
+            foreach (var child in children)
+                await RemoveIfPresent(dir, child);
+            await client.RemoveAsync("/export", name, ct);
+        }
+
+        async Task RemoveIfPresent(string parent, string leaf)
+        {
+            try { await client.RemoveAsync(parent, leaf, ct); }
+            catch (NfsException e) when (e.IsNotFound) { }
+        }
+    }
+
     // Seed and remove the exact wire component in our private MEM directory.
     // High-level mutation APIs intentionally reject backslashes in input names.
     private static async Task LiteralDirectoryAsync(NfsV4Client client, string parent, string leaf,

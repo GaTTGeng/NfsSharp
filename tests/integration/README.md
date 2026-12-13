@@ -13,7 +13,7 @@ The AUTH_SYS fixtures do not configure Kerberos. Two separate disposable MIT Ker
 
 ## Experimental NFSv4.0 fixture
 
-This separate, opt-in scenario uses only a disposable Ganesha MEM export. **Do not run against a real export**: the test creates, writes, renames and removes its own temporary objects. Use a dedicated host with loopback TCP 2049 free. Do not run the NFSv3 fixture at the same time.
+These separate, opt-in scenarios use only a disposable Ganesha MEM export. **Do not run against a real export**: the tests create, write, rename and remove their own temporary objects. Use a dedicated host with loopback TCP 2049 free. Do not run the NFSv3 fixture at the same time.
 
 From the repository root on Linux, with Docker and the repository SDKs:
 
@@ -36,6 +36,8 @@ From the repository root on Linux, with Docker and the repository SDKs:
 ```
 
 The existing image pins Ganesha 4.3. The override selects minor version 0, AUTH_SYS and numeric owners. This is an operation check, not a grace-period, delegation or recovery test. The ordinary suite runs the scripted wire peer without Docker.
+
+The second scenario uses a 1,024-byte READDIR limit and enough names to require continuation. It then moves a file into a child directory and checks both listings, the file ID and the bytes read back. To inspect the operation results on the disposable server, append `LOG { COMPONENTS { NFS_V4 = FULL_DEBUG; NFSPROTO = DEBUG; } }` to a **temporary copy** of the fixture configuration before startup and mount that copy instead. Check the server log for successful `OP_OPEN_CONFIRM` and the `{PUTFH, READDIR}` continuation as well as the initial READDIR. Keep detailed logs private; they may include filehandles.
 
 ## Kerberos integration fixture
 
