@@ -7,7 +7,7 @@ using NfsSharp.Protocol;
 namespace NfsSharp.Client;
 
 /// <summary>
-/// Experimental NFSv4 client supporting COMPOUND operations for v4.0, v4.1, and v4.2.
+/// Experimental NFSv4.0 COMPOUND client. NFSv4.1 and v4.2 sessions are not supported.
 /// Covers wire encoding of the listed operations only; not a full-featured NFSv4 implementation.
 /// </summary>
 // Public methods expose the documented experimental client API to external consumers.
@@ -31,8 +31,6 @@ public sealed class NfsV4Client : IAsyncDisposable
 
     private ulong _clientId;
     private readonly byte[] _clientVerifier = new byte[8];
-    private readonly NfsV4StateId? _currentStateId = NfsV4StateId.Anonymous;
-    private ulong _sequenceId;
     private long _nextOpenOwner;
 
     private NfsV4Client(IPAddress ip, NfsClientOptions options, uint minorVersion)
@@ -45,7 +43,16 @@ public sealed class NfsV4Client : IAsyncDisposable
         new Random().NextBytes(_clientVerifier);
     }
 
+    private static void RequireV40(uint minorVersion)
+    {
+        if (minorVersion is 1 or 2)
+            throw new NfsException($"NFSv4.{minorVersion} sessions are not supported. Only experimental NFSv4.0 is available.");
+        if (minorVersion != 0)
+            throw new NfsException($"Unsupported NFSv4 minor version: {minorVersion}.");
+    }
+
     /// <summary>Connect using AUTH_SYS. Set PortmapPort to zero for direct NFSv4.0 TCP port 2049.</summary>
+    /// <remarks>Only minor version 0 is accepted. Other versions fail locally without a network request or fallback.</remarks>
     // ReSharper disable once MemberCanBePrivate.Global
     public static async Task<NfsV4Client> ConnectAsync(
         string server,
@@ -55,11 +62,10 @@ public sealed class NfsV4Client : IAsyncDisposable
     {
         if (string.IsNullOrWhiteSpace(server))
             throw new NfsException("NFS server is empty.");
-        if (minorVersion > 2)
-            throw new NfsException($"Unsupported NFSv4 minor version: {minorVersion}.");
+        RequireV40(minorVersion);
 
         options ??= NfsClientOptions.Default;
-        options.Validate(allowDirectNfs: minorVersion == 0);
+        options.Validate(allowDirectNfs: true);
         if (options.GssMechanism is not null || options.GssMechanismFactory is not null)
             throw new NfsException("RPCSEC_GSS is not supported by the experimental NFSv4 client.");
 
@@ -76,10 +82,7 @@ public sealed class NfsV4Client : IAsyncDisposable
 
         try
         {
-            if (minorVersion >= 1)
-                await client.EstablishSessionAsync(ct);
-            else
-                await client.SetClientIdAsync(ct);
+            await client.SetClientIdAsync(ct);
 
             client._logger?.LogInformation("NFSv4.{Minor} connected to {Server}:{Port}", minorVersion, server, nfsPort);
             return client;
@@ -95,13 +98,34 @@ public sealed class NfsV4Client : IAsyncDisposable
     public static Task<NfsV4Client> ConnectAsync(string server, CancellationToken ct) =>
         ConnectAsync(server, 0, null, ct);
 
-    /// <summary>Execute a COMPOUND request. Results are positional and match the request operations.</summary>
+    /// <summary>Execute a v4.0 COMPOUND request. Results are positional and match the request operations.</summary>
+    /// <remarks>Set MinorVersion to zero. A later minor version or opcode is rejected before sending the request.</remarks>
     // ReSharper disable once MemberCanBePrivate.Global
     public async Task<NfsV4CompoundResponse> CompoundAsync(NfsV4CompoundRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.Operations.Count > 4096)
+        RequireV40(_minorVersion);
+        RequireV40(request.MinorVersion);
+        var tag = request.Tag;
+        var operations = request.Operations;
+        if (operations.Count > 4096)
             throw new NfsException("NFSv4 COMPOUND exceeds the client operation limit.");
+
+        // Use the same operation codes for validation, encoding and matching replies.
+        // The caller's operation list is mutable and this call may wait for the stream.
+        var expected = new NfsV4Op[operations.Count];
+        byte[]?[] arguments = new byte[expected.Length][];
+        for (var i = 0; i < expected.Length; i++)
+        {
+            var operation = operations[i];
+            var code = operation.Op;
+            // RFC 7531: v4.0 request opcodes run from ACCESS (3) to RELEASE_LOCKOWNER (39).
+            if ((uint)code < (uint)NfsV4Op.Access || (uint)code > (uint)NfsV4Op.ReleaseLockOwner)
+                throw new NfsException($"NFSv4.0 COMPOUND op[{i}] {code} is not a v4.0 request operation.");
+            expected[i] = code;
+            arguments[i] = operation.Args;
+        }
+
         // Serialize COMPOUNDs: this client has no XID demultiplexing and shares one stream.
         await _rpcLock.WaitAsync(ct);
         try
@@ -122,9 +146,7 @@ public sealed class NfsV4Client : IAsyncDisposable
             writer.UInt(0); // AUTH_NONE verifier
             writer.UInt(0);
 
-            var expected = request.Operations.Select(o => o.Op).ToArray();
-            var tag = request.Tag;
-            EncodeCompoundRequest(writer, request);
+            EncodeCompoundRequest(writer, tag, expected, arguments);
 
             var conn = RequireNfs();
             try
@@ -132,9 +154,7 @@ public sealed class NfsV4Client : IAsyncDisposable
                 await SendRecordAsync(conn.Stream, writer.ToArray(), token);
                 var reply = await RpcRecordStream.ReceiveAsync(conn.Stream, token);
                 var body = RpcReplyParser.Decode(reply, xid).Body;
-                return _minorVersion == 0
-                    ? NfsV4CompoundResponse.Decode(body, tag, expected)
-                    : NfsV4CompoundResponse.Decode(body);
+                return NfsV4CompoundResponse.Decode(body, tag, expected);
             }
             catch
             {
@@ -172,11 +192,10 @@ public sealed class NfsV4Client : IAsyncDisposable
     /// <summary>PUTROOTFH + LOOKUP path, then READ.</summary>
     public async Task<byte[]> ReadAsync(string path, ulong offset, uint count, CancellationToken ct)
     {
-        // v4.1+ READs carry the open stateid; v4.0 and anonymous access use the all-zero stateid.
         var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
         foreach (var part in SplitPath(path))
             ops.Add(MakeLookupOp(part));
-        ops.Add(MakeReadOp(offset, count, _minorVersion >= 1 ? _currentStateId ?? NfsV4StateId.Anonymous : NfsV4StateId.Anonymous));
+        ops.Add(MakeReadOp(offset, count, NfsV4StateId.Anonymous));
 
         var resp = await CompoundAsync(new NfsV4CompoundRequest { Tag = "read", Operations = ops }, ct);
         EnsureCompoundOk(resp, "READ");
@@ -193,7 +212,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     public async Task<int> WriteAsync(string path, ulong offset, ReadOnlyMemory<byte> data, NfsWriteStableHow stableHow, CancellationToken ct)
     {
         ValidateWrite(data, stableHow);
-        var stateId = _minorVersion >= 1 ? _currentStateId ?? NfsV4StateId.Anonymous : NfsV4StateId.Anonymous;
+        var stateId = NfsV4StateId.Anonymous;
         var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
         foreach (var part in SplitPath(path))
             ops.Add(MakeLookupOp(part));
@@ -459,7 +478,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         return flavors;
     }
 
-    // --- Client and session negotiation ---
+    // --- Client registration ---
 
     /// <summary>NFSv4.0 client id negotiation: SETCLIENTID followed by SETCLIENTID_CONFIRM.</summary>
     private async Task SetClientIdAsync(CancellationToken ct)
@@ -481,26 +500,6 @@ public sealed class NfsV4Client : IAsyncDisposable
         var confirmResp = await CompoundAsync(new NfsV4CompoundRequest { Tag = "setclientid-confirm", Operations = confirmOps }, ct);
         EnsureCompoundOk(confirmResp, "SETCLIENTID_CONFIRM");
         _clientId = clientId;
-    }
-
-    /// <summary>NFSv4.1+ session negotiation: EXCHANGE_ID followed by CREATE_SESSION.</summary>
-    private async Task EstablishSessionAsync(CancellationToken ct)
-    {
-        // Step 1: EXCHANGE_ID registers the client and returns clientid/sequence id.
-        var ops = new List<NfsV4Operation> { MakeExchangeIdOp() };
-        var resp = await CompoundAsync(new NfsV4CompoundRequest { Tag = "exchange_id", Operations = ops }, ct);
-        EnsureCompoundOk(resp, "EXCHANGE_ID");
-
-        var result = resp.Results[0].Data!;
-        _clientId = result.ULong();
-        _sequenceId = result.ULong();
-
-        // Step 2: CREATE_SESSION binds channels; compound calls are unusable until it completes.
-        var createOps = new List<NfsV4Operation> { MakeCreateSessionOp() };
-        var createResp = await CompoundAsync(new NfsV4CompoundRequest { Tag = "create_session", Operations = createOps }, ct);
-        EnsureCompoundOk(createResp, "CREATE_SESSION");
-
-        _logger?.LogInformation("NFSv4.1 session established (clientId={ClientId}, seqId={SeqId})", _clientId, _sequenceId);
     }
 
     // --- NFSv4.2 Operations ---
@@ -717,30 +716,6 @@ public sealed class NfsV4Client : IAsyncDisposable
             w.UInt(0); // callback_ident
         });
 
-    /// <summary>EXCHANGE_ID with a per-process client id string; SP4_NONE, no impl id.</summary>
-    private NfsV4Operation MakeExchangeIdOp() =>
-        MakeOp(NfsV4Op.ExchangeId, w =>
-        {
-            var id = $"nfs-sharp-{_ip}-{Environment.ProcessId}";
-            w.Opaque(System.Text.Encoding.UTF8.GetBytes(id));
-            w.ULong(0); // sequence id
-            w.UInt(0); // flags
-            w.UInt(0); // state_protect (SP4_NONE)
-            w.UInt(0); // impl_id count
-        });
-
-    /// <summary>CREATE_SESSION with empty fore/back channels — callbacks and delegations are not supported.</summary>
-    private NfsV4Operation MakeCreateSessionOp() =>
-        MakeOp(NfsV4Op.CreateSession, w =>
-        {
-            w.ULong(_clientId);
-            w.ULong(_sequenceId);
-            w.UInt(0); // flags
-            w.UInt(0); // fore channel
-            w.UInt(0); // back channel
-            w.UInt(0); // cb_program
-        });
-
     private NfsV4Operation MakeSeekOp(ulong offset, bool seekHole) =>
         MakeOp(NfsV4Op.Seek, w =>
         {
@@ -791,18 +766,16 @@ public sealed class NfsV4Client : IAsyncDisposable
 
     // --- Encoding / Decoding ---
 
-    private void EncodeCompoundRequest(XdrWriter writer, NfsV4CompoundRequest request)
+    private void EncodeCompoundRequest(XdrWriter writer, string tag, NfsV4Op[] codes, byte[]?[] arguments)
     {
-        // COMPOUND header: tag, minor version, op count; then each op followed by its args.
-        writer.Str(request.Tag);
+        writer.Str(tag);
         writer.UInt(_minorVersion);
-        writer.UInt((uint)request.Operations.Count);
-
-        foreach (var op in request.Operations)
+        writer.UInt((uint)codes.Length);
+        for (var i = 0; i < codes.Length; i++)
         {
-            writer.UInt((uint)op.Op);
-            if (op.Args is { Length: > 0 })
-                writer.Raw(op.Args);
+            writer.UInt((uint)codes[i]);
+            if (arguments[i] is { Length: > 0 } args)
+                writer.Raw(args);
         }
     }
 

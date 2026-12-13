@@ -1,8 +1,8 @@
 # NFS Compatibility
 
-NfsSharp provides managed NFS protocol and client APIs for .NET. NFSv3 over TCP is the primary target. NFSv4.0, NFSv4.1, and NFSv4.2 APIs are experimental and do not yet carry the same compatibility guarantees.
+NfsSharp provides managed NFS protocol and client APIs for .NET. NFSv3 over TCP is the primary target. NFSv4.0 remains experimental. In this source tree, NFSv4.1 and NFSv4.2 sessions are disabled.
 
-This matrix describes the evidence available for the 1.4.0 release, including the Linux MIT Kerberos coverage detailed below.
+The NFSv3 evidence, including Linux MIT Kerberos coverage, describes the 1.4.0 release. The NFSv4 limits below apply to the current source tree.
 
 See the [roadmap](roadmap.md) for delivery order and the [GitHub milestones](https://github.com/GaTTGeng/NfsSharp/milestones) for live progress.
 
@@ -25,6 +25,7 @@ An implemented method without real-server verification remains partial or experi
 | **Supported** | Covered for the stated environment with no known major semantic gap. |
 | **Partial** | A useful implementation exists, but integration or edge-case coverage is incomplete. |
 | **Experimental** | Public surface exists, but behavior and API stability need substantial validation. |
+| **Gated** | Public API remains, but calls are rejected locally before transmission. |
 | **Planned** | Work is accepted into the roadmap but is not yet implemented or verified. |
 | **Research** | The correct compatibility or SDK contract must be validated before implementation. |
 
@@ -42,8 +43,8 @@ An implemented method without real-server verification remains partial or experi
 | NFSv3 create, remove, rename, link, and attribute mutation | **Partial** | M1/M2 |
 | RPCSEC_GSS and Kerberos | **Partial** | M4 |
 | NFSv4.0 COMPOUND operations | **Experimental** | M5 |
-| NFSv4.1 sessions and stateful operations | **Experimental** | M5 |
-| NFSv4.2 SEEK, ALLOCATE, DEALLOCATE, COPY, and CLONE | **Experimental** | M5 |
+| NFSv4.1 sessions and stateful operations | **Gated** | M5 |
+| NFSv4.2 SEEK, ALLOCATE, DEALLOCATE, COPY, and CLONE | **Gated** | M5 |
 | Multi-server interoperability matrix | **Partial** | M2/M7 |
 | IPv6 and additional transport support | **Research** | M7 |
 
@@ -72,6 +73,10 @@ An implemented method without real-server verification remains partial or experi
 
 The high-level `NfsClient` remains NFSv3-only. The following evidence is for the **experimental** direct `NfsV4Client` in the source tree, not the published 1.4.0 package. No v4.0 result establishes v4.1 session or v4.2 interoperability.
 
+**Session gate.** Only minor version 0 is accepted. `ConnectAsync` rejects other minor versions before name resolution, port discovery or connection. On a v4.0 connection, `CompoundAsync` rejects a nonzero request minor version or any declared operation outside the [v4.0 request range](https://www.rfc-editor.org/rfc/rfc7530#section-15.2.4) (3–39) before sending any part of the call. It neither downgrades a request nor validates arbitrary raw argument bytes for the caller.
+
+Enabling v4.1 or v4.2 requires complete [CREATE_SESSION channel negotiation](https://www.rfc-editor.org/rfc/rfc8881#section-18.36), session and slot state, [SEQUENCE](https://www.rfc-editor.org/rfc/rfc8881#section-18.46) on session-bound calls, wire tests and server interoperability evidence. Protocol model types alone do not provide a session.
+
 [Deterministic fixtures](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) exercise the public API over loopback with independent RFC operation and attribute numbers. [Opt-in integration](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs) exercised **NFS-Ganesha 4.3 and 6.5**, each with a disposable MEM export at `/export`, NFSv4.0 only, TCP 2049, AUTH_SYS UID/GID 0, numeric owners and an unprivileged source port. Both passed the same two API scenarios on Linux/.NET 9. This is one server family. See [fixture instructions](../tests/integration/README.md#experimental-nfsv40-fixture).
 
 | Direct API | v4.0 level | Evidence and limits |
@@ -85,7 +90,7 @@ The high-level `NfsClient` remains NFSv3-only. The following evidence is for the
 | `RenameAsync`, `RemoveAsync` | Partial | Same-directory rename, file and empty directory removal. Both servers also moved a file into a child directory with SAVEFH/RENAME, preserving file ID and content. No cross-file-system or replacement guarantee. |
 | `ReadAsync`, `WriteAsync` | Partial | Anonymous stateid on both servers. One request, possibly short; the caller handles offsets/counts. The integer WRITE result is not a durability guarantee. |
 | `OpenWriteCloseAsync` | Partial | Existing file only. OPEN/GETFH, conditional OPEN_CONFIRM, WRITE/COMMIT and independent CLOSE. Owner sequence, confirmed stateid, verifier mismatch and cleanup on failure have dedicated wire cases. No automatic replay. |
-| `SeekAsync`, `AllocateAsync`, `DeallocateAsync`, `CopyAsync`, `CloneAsync` | Gated | Require v4.2 and are not exercised by this v4.0 suite. |
+| `SeekAsync`, `AllocateAsync`, `DeallocateAsync`, `CopyAsync`, `CloneAsync` | Gated | Require v4.2. The v4.0 peer tests local rejection only. |
 | Locks, delegations, callbacks, lease renewal, reclaim/recovery | Unsupported | No lock manager, callback service, background renewal, replay cache or reboot recovery. The client does not advertise a callback endpoint. |
 
 ### NFSv4.0 operation evidence

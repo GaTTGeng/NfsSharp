@@ -415,6 +415,7 @@ public sealed class NfsV4CompoundRequest
     // Callers inspect the tag on request objects after constructing them.
     public string Tag { get; set; } = "";
     // ReSharper restore UnusedAutoPropertyAccessor.Global
+    /// <summary>The direct client accepts only minor version zero; later versions require session support.</summary>
     public uint MinorVersion { get; set; }
     public List<NfsV4Operation> Operations { get; set; } = new();
 }
@@ -954,9 +955,9 @@ public sealed class NfsV4DirEntry
 }
 // ReSharper restore UnusedAutoPropertyAccessor.Global
 
-/// <summary>NFSv4 session info for v4.1+.</summary>
+/// <summary>Protocol model only. The direct client does not establish v4.1 or v4.2 sessions.</summary>
 // ReSharper disable UnusedType.Global UnusedMember.Global
-// Session fields are public protocol data for callers even while v4.1 sessions remain experimental.
+// Keep the public model available to protocol consumers.
 public sealed class NfsV4SessionInfo
 {
     public ulong ClientId { get; init; }

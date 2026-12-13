@@ -138,16 +138,77 @@ public sealed class NfsV40ConformanceTests
         Assert.Equal(first ? 10017u : 10022u, ex.Status);
     }, first ? [SetId(10017)] : [SetId(), ConfirmId(10022)]);
 
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    public async Task SessionVersionsFailBeforePortDiscovery(uint minor)
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var options = new NfsClientOptions { PortmapPort = port };
+        var error = await Assert.ThrowsAsync<NfsException>(() =>
+            NfsV4Client.ConnectAsync("127.0.0.1", minor, options, timeout.Token));
+        Assert.False(listener.Pending());
+        Assert.Contains($"NFSv4.{minor} sessions are not supported", error.Message);
+        Assert.Null(error.Status); // local rejection, not a status from a server
+    }
+
+    [Theory]
+    [InlineData(1u)]
+    [InlineData(2u)]
+    public Task RawCompoundDoesNotDowngradeAnExplicitSessionVersion(uint minor) => Session(async (client, ct) =>
+    {
+        var request = new NfsV4CompoundRequest
+        {
+            Tag = "handle", MinorVersion = minor,
+            Operations = [new() { Op = NfsV4Op.PutRootFh }, new() { Op = NfsV4Op.GetFh }]
+        };
+        var error = await Assert.ThrowsAsync<NfsException>(() => client.CompoundAsync(request, ct));
+        Assert.Contains($"NFSv4.{minor} sessions are not supported", error.Message);
+        Assert.Equal(minor, request.MinorVersion);
+        Assert.Empty(await client.ReadDirAsync("/export", ct));
+    }, DirectoryPage());
+
+    [Fact]
+    public Task LaterOpcodesCannotBeSentThroughAV40Compound() => Session(async (client, ct) =>
+    {
+        // Check a non-leading operation. The peer must receive only the final v4.0 call.
+        for (uint code = 40; code <= 71; code++) // all v4.1 and v4.2 opcodes
+        {
+            var request = new NfsV4CompoundRequest
+            {
+                Operations = [new() { Op = NfsV4Op.PutRootFh }, new() { Op = (NfsV4Op)code }]
+            };
+            var error = await Assert.ThrowsAsync<NfsException>(() => client.CompoundAsync(request, ct));
+            Assert.Contains($"op[1] {(NfsV4Op)code}", error.Message);
+            Assert.Null(error.Status);
+        }
+        Assert.Empty(await client.ReadDirAsync("/export", ct));
+    }, DirectoryPage());
+
+    [Fact]
+    public Task V42HelpersDoNotReachTheV40Peer() => Session(async (client, ct) =>
+    {
+        await Assert.ThrowsAsync<NfsException>(() => client.SeekAsync("/file", 0, false, ct));
+        await Assert.ThrowsAsync<NfsException>(() => client.AllocateAsync("/file", 0, 1, ct));
+        await Assert.ThrowsAsync<NfsException>(() => client.DeallocateAsync("/file", 0, 1, ct));
+        await Assert.ThrowsAsync<NfsException>(() => client.CopyAsync("/file", 0, "/other", 0, 1, ct));
+        await Assert.ThrowsAsync<NfsException>(() => client.CloneAsync("/file", "/other", ct));
+        Assert.Empty(await client.ReadDirAsync("/export", ct));
+    }, DirectoryPage());
+
     [Fact]
     public Task RawCompoundReturnsOrderedResultsWithoutMutatingTheRequest() => Session(async (client, ct) =>
     {
         var request = new NfsV4CompoundRequest
         {
-            Tag = "handle", MinorVersion = 2,
+            Tag = "handle", MinorVersion = 0,
             Operations = [new() { Op = NfsV4Op.PutRootFh }, new() { Op = NfsV4Op.GetFh }]
         };
         var response = await client.CompoundAsync(request, ct);
-        Assert.Equal(2u, request.MinorVersion);
+        Assert.Equal(0u, request.MinorVersion);
         Assert.Equal(0u, response.Status);
         Assert.Equal([NfsV4Op.PutRootFh, NfsV4Op.GetFh], response.Results.Select(result => result.Op));
         Assert.Equal(new byte[] { 3, 4, 5 }, response.Results[1].Data!.Opaque());
