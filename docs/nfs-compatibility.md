@@ -70,11 +70,27 @@ An implemented method without real-server verification remains partial or experi
 
 ## NFSv4 Boundary
 
-`NfsV4Client` exposes direct COMPOUND-oriented APIs and selected convenience operations. These APIs are experimental because the current automated suite does not validate server interoperability, state recovery, lease behavior, replay handling, callbacks, or a broad security matrix.
+The high-level `NfsClient` remains NFSv3-only. The following evidence is for the **experimental** direct `NfsV4Client` in the source tree, not the published 1.4.0 package. No v4.0 result establishes v4.1 session or v4.2 interoperability.
 
-The protocol test suite covers local NFSv4 encoding and decoding primitives, including `bitmap4` mask-word construction, `stateid4` fixed-field encoding, COMPOUND response ordering and payload capture, GETATTR access and modification times (converted to UTC `DateTime` with 100-nanosecond precision), OPEN variants, NFSv4.2 COPY and CLONE layouts, and SECINFO handling. Attribute coverage remains experimental pending the broader wire and real-server evidence tracked by [#111](https://github.com/GaTTGeng/NfsSharp/issues/111). This coverage is not a server compatibility guarantee.
+[Deterministic fixtures](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) exercise the public API over loopback with independent RFC operation and attribute numbers. [Opt-in integration](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs) exercised **NFS-Ganesha 4.3 and 6.5**, each with a disposable MEM export at `/export`, NFSv4.0 only, TCP 2049, AUTH_SYS UID/GID 0, numeric owners and an unprivileged source port. Both passed the same API scenario on Linux/.NET 9. This is one server family. See [fixture instructions](../tests/integration/README.md#experimental-nfsv40-fixture).
 
-The high-level `NfsClient` facade intentionally remains NFSv3-only until NFSv4 lifecycle and recovery guarantees are strong enough to define a stable abstraction.
+| Direct API | v4.0 level | Evidence and limits |
+| --- | --- | --- |
+| `ConnectAsync` (both overloads) | Partial | SETCLIENTID and SETCLIENTID_CONFIRM with the server verifier. Both servers used `PortmapPort = 0` (direct 2049); the positive-port GETPORT path is fixture-tested. No RPCSEC_GSS. |
+| `CompoundAsync` | Partial | Both servers via the helpers below. The wire peer checks procedure 1, tag, count, order, the successful prefix through the first failure, and final status. Raw calls return the prefix; helpers throw `NfsException` with the failing status. This is not support for arbitrary opcode unions. |
+| `GetAttributesAsync` | Partial | Root-relative LOOKUP, mode, size, timestamps and middle-LOOKUP NOENT. The wire test uses bits 47 and 53 for access and modification times; `DateTime` truncates to 100 ns. |
+| `ReadDirAsync` | Partial | GETFH, type and fileid (bit 20), empty and single-entry directories. Verifier/cookie continuation by handle and non-progress errors are wire-tested; no snapshot guarantee during concurrent mutation. |
+| `SecInfoAsync` | Partial | Resolves the parent and reports AUTH_SYS. Listing flavors does not negotiate them. |
+| `CreateAsync` | Partial | Directory CREATE; regular file via GUARDED OPEN and CLOSE, including EXIST. Only optional mode is accepted (regular files default to 0600). Other types and attributes are unsupported. |
+| `RenameAsync`, `RemoveAsync` | Partial | Same-directory rename, file and empty directory removal. SAVEFH cross-directory ordering is wire-tested only. No cross-file-system or replacement guarantee. |
+| `ReadAsync`, `WriteAsync` | Partial | Anonymous stateid on both servers. One request, possibly short; the caller handles offsets/counts. The integer WRITE result is not a durability guarantee. |
+| `OpenWriteCloseAsync` | Partial | Existing file only. OPEN/GETFH, conditional OPEN_CONFIRM, WRITE/COMMIT and independent CLOSE. Owner sequence, confirmed stateid, verifier mismatch and cleanup on failure have dedicated wire cases. No automatic replay. |
+| `SeekAsync`, `AllocateAsync`, `DeallocateAsync`, `CopyAsync`, `CloneAsync` | Gated | Require v4.2 and are not exercised by this v4.0 suite. |
+| Locks, delegations, callbacks, lease renewal, reclaim/recovery | Unsupported | No lock manager, callback service, background renewal, replay cache or reboot recovery. The client does not advertise a callback endpoint. |
+
+A truncated record, malformed response envelope or interrupted in-flight exchange retires the connection. A failed WRITE or COMMIT still gets a bounded CLOSE attempt when possible. An unconfirmed or uncertain open may remain on the server until lease expiry. Reconnect explicitly and check the destination before retrying a mutation. The client limits a COMPOUND to 4,096 operations and a directory listing to 1,000,000 entries.
+
+`NfsV4Attr` numeric constants for fileid, file counts and several times now match [RFC 7531](https://www.rfc-editor.org/rfc/rfc7531). Recompile callers that inlined older constant values.
 
 ## Protocol References
 

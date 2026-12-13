@@ -120,7 +120,7 @@ Console.WriteLine($"{attributes.Size} bytes");
 
 - NFSv3 over TCP is the primary supported protocol and the only protocol exposed by the high-level facade.
 - NFSv2 is not implemented.
-- NFSv4 APIs are experimental and currently lack dedicated automated and multi-server integration coverage.
+- NFSv4 remains experimental. A [partial v4.0 operation matrix](docs/nfs-compatibility.md#nfsv4-boundary) covers wire fixtures and NFS-Ganesha MEM over TCP/AUTH_SYS. Locks, callbacks and lease recovery are unsupported; v4.1 and v4.2 have no equivalent server evidence.
 - End-to-end behavior depends on the server's export policy, identity mapping, firewall, rpcbind, and mountd configuration.
 - The automated suite covers protocol encoding and local behavior. CI runs the NFSv3 integration suite against NFS-Ganesha and the Ubuntu Linux kernel NFS server; a broader server interoperability matrix remains a roadmap item.
 

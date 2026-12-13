@@ -1,0 +1,457 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using NfsSharp.Client;
+using NfsSharp.Protocol;
+
+namespace NfsSharp.Tests;
+
+// The peer uses RFC 7531 numbers, not the constants under test. It checks whole
+// requests, including the suffix that the server must skip after a failed op.
+public sealed class NfsV40ConformanceTests
+{
+    private delegate void Exchange(XdrReader request, XdrWriter response);
+    private sealed record Op(uint Code, Action<XdrReader>? Args = null, Action<XdrWriter>? Result = null, uint Error = 0);
+
+    private static Exchange Call(string tag, params Op[] operations) => (r, w) =>
+    {
+        Assert.Equal(tag, r.Str());
+        Assert.Equal(0u, r.UInt()); // minor version
+        Assert.Equal((uint)operations.Length, r.UInt());
+        foreach (var op in operations)
+        {
+            Assert.Equal(op.Code, r.UInt());
+            op.Args?.Invoke(r);
+        }
+        var failure = Array.FindIndex(operations, op => op.Error != 0);
+        var count = failure == -1 ? operations.Length : failure + 1;
+        w.UInt(failure == -1 ? 0 : operations[failure].Error);
+        w.Str(tag);
+        w.UInt((uint)count);
+        foreach (var op in operations.Take(count))
+        {
+            w.UInt(op.Code);
+            w.UInt(op.Error);
+            op.Result?.Invoke(w);
+        }
+    };
+
+    private static Exchange SetId(uint error = 0) => Call("setclientid", new Op(35, r =>
+    {
+        r.FixedBytes(8);
+        Assert.NotEmpty(r.Opaque(1024));
+        Assert.Equal(0u, r.UInt());
+        Assert.Empty(r.Str());
+        Assert.Empty(r.Str());
+        Assert.Equal(0u, r.UInt());
+    }, w =>
+    {
+        if (error == 10017) { w.Str("tcp"); w.Str("127.0.0.1.8.1"); }
+        else { w.ULong(42); w.ULong(77); }
+    }, error));
+
+    private static Exchange ConfirmId(uint error = 0) => Call("setclientid-confirm", new Op(36, r =>
+    {
+        Assert.Equal(42UL, r.ULong());
+        Assert.Equal(77UL, r.ULong()); // the server's confirmation verifier
+    }, Error: error));
+
+    private static Task Session(Func<NfsV4Client, CancellationToken, Task> exercise, params Exchange[] script) =>
+        Run(async (options, ct) =>
+        {
+            await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 0, options, ct);
+            await exercise(client, ct);
+        }, [SetId(), ConfirmId(), .. script]);
+
+    private static async Task Run(Func<NfsClientOptions, CancellationToken, Task> exercise, params Exchange[] script)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        await Task.WhenAll(ServeAsync(), exercise(new NfsClientOptions { PortmapPort = port }, ct));
+
+        async Task ServeAsync()
+        {
+            using (var pm = await listener.AcceptTcpClientAsync(ct))
+            {
+                await Reply(pm.GetStream(), 100000, 2, 3, (r, w) =>
+                {
+                    Assert.Equal(100003u, r.UInt());
+                    Assert.Equal(4u, r.UInt());
+                    Assert.Equal(6u, r.UInt());
+                    Assert.Equal(0u, r.UInt());
+                    w.UInt((uint)port);
+                });
+            }
+            using var peer = await listener.AcceptTcpClientAsync(ct);
+            foreach (var step in script)
+                await Reply(peer.GetStream(), 100003, 4, 1, step);
+        }
+
+        async Task Reply(NetworkStream stream, uint program, uint version, uint procedure, Exchange step)
+        {
+            var request = new XdrReader(await RpcRecordStream.ReceiveAsync(stream, ct));
+            var xid = request.UInt();
+            Assert.Equal(0u, request.UInt());
+            Assert.Equal(2u, request.UInt());
+            Assert.Equal(program, request.UInt());
+            Assert.Equal(version, request.UInt());
+            Assert.Equal(procedure, request.UInt());
+            Assert.Equal(1u, request.UInt()); // AUTH_SYS
+            request.SkipOpaque();
+            Assert.Equal(0u, request.UInt());
+            Assert.Empty(request.Opaque());
+            var reply = new XdrWriter();
+            reply.UInt(xid);
+            reply.UInt(1);
+            reply.UInt(0);
+            reply.UInt(0);
+            reply.UInt(0);
+            reply.UInt(0);
+            step(request, reply);
+            Assert.Equal(0, request.Remaining);
+            var body = reply.ToArray();
+            var marker = new byte[4];
+            BinaryPrimitives.WriteUInt32BigEndian(marker, 0x80000000u | (uint)body.Length);
+            await stream.WriteAsync(marker, ct);
+            await stream.WriteAsync(body, ct);
+        }
+    }
+
+    private static readonly Op Root = new(24);
+    private static readonly Op Export = new(15, r => Assert.Equal("export", r.Str()));
+    private static readonly Op Leaf = new(15, r => Assert.Equal("file", r.Str()));
+    private static readonly Op GetFh = new(10, Result: w => w.Opaque([3, 4, 5]));
+    private static readonly Op PutFh = new(22, r => Assert.Equal(new byte[] { 3, 4, 5 }, r.Opaque()));
+    private static void Change(XdrWriter w) { w.Bool(true); w.ULong(10); w.ULong(11); }
+    private static void FileMask(XdrReader r) =>
+        Assert.Equal([0x12u, 0x20803au], NfsV4Bitmap.Decode(r).Masks);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task ClientRegistrationErrorsPreserveTheFailingStatus(bool first) => Run(async (options, ct) =>
+    {
+        var ex = await Assert.ThrowsAsync<NfsException>(() => NfsV4Client.ConnectAsync("127.0.0.1", 0, options, ct));
+        Assert.Equal(first ? 10017u : 10022u, ex.Status);
+    }, first ? [SetId(10017)] : [SetId(), ConfirmId(10022)]);
+
+    [Fact]
+    public Task RawCompoundReturnsOrderedResultsWithoutMutatingTheRequest() => Session(async (client, ct) =>
+    {
+        var request = new NfsV4CompoundRequest
+        {
+            Tag = "handle", MinorVersion = 2,
+            Operations = [new() { Op = NfsV4Op.PutRootFh }, new() { Op = NfsV4Op.GetFh }]
+        };
+        var response = await client.CompoundAsync(request, ct);
+        Assert.Equal(2u, request.MinorVersion);
+        Assert.Equal(0u, response.Status);
+        Assert.Equal([NfsV4Op.PutRootFh, NfsV4Op.GetFh], response.Results.Select(result => result.Op));
+        Assert.Equal(new byte[] { 3, 4, 5 }, response.Results[1].Data!.Opaque());
+    }, Call("handle", Root, GetFh));
+
+    [Fact]
+    public Task LookupFailureStopsThePrefixAndANewRequestCanSucceed() => Session(async (client, ct) =>
+    {
+        var ex = await Assert.ThrowsAsync<NfsException>(() => client.GetAttributesAsync("/export/file", ct));
+        Assert.True(ex.IsNotFound);
+        Assert.Contains("op[1] Lookup", ex.Message);
+        var attr = await client.GetAttributesAsync("/export/file", ct);
+        Assert.Equal(64UL, attr.Size);
+        Assert.Equal("staff", attr.OwnerGroup);
+        Assert.Equal(DateTime.UnixEpoch.AddSeconds(1), attr.TimeAccess);
+        Assert.Equal(DateTime.UnixEpoch.AddSeconds(2).AddTicks(3), attr.TimeModify);
+        var raw = await client.CompoundAsync(new NfsV4CompoundRequest
+        {
+            Tag = "raw", Operations = [new() { Op = NfsV4Op.PutRootFh }, new() { Op = NfsV4Op.GetFh }]
+        }, ct);
+        Assert.Equal(13u, raw.Status);
+        Assert.Single(raw.Results);
+    },
+    Call("getattr", Root, Export with { Error = 2 }, Leaf, new(9, FileMask)),
+    Call("getattr", Root, Export, Leaf, new(9, FileMask, w =>
+    {
+        w.UInt(2); w.UInt(0x12); w.UInt(0x20803a);
+        var a = new XdrWriter();
+        a.UInt(1); a.ULong(64); a.UInt(420); a.UInt(1); a.Str("user"); a.Str("staff");
+        a.ULong(1); a.UInt(0); a.ULong(2); a.UInt(300);
+        w.Opaque(a.ToArray());
+    })),
+    Call("raw", Root with { Error = 13 }, GetFh));
+
+    [Fact]
+    public Task DirectoryPagesCarryTheVerifierAndDirectoryHandle() => Session(async (client, ct) =>
+    {
+        var entries = await client.ReadDirAsync("/export", ct);
+        var entry = Assert.Single(entries);
+        Assert.Equal(51UL, entry.Attributes!.Fileid);
+        Assert.Equal("file", entry.Name);
+    },
+    Call("readdir", Root, Export, GetFh, new(26, Page(0, 0), w =>
+    {
+        w.ULong(27); w.Bool(true); w.ULong(4); w.Str("file");
+        w.UInt(1); w.UInt(0x100002); w.UInt(12); w.UInt(1); w.ULong(51);
+        w.Bool(false); w.Bool(false);
+    })),
+    Call("readdir", PutFh, new(26, Page(4, 27), w => { w.ULong(27); w.Bool(false); w.Bool(true); })));
+
+    [Fact]
+    public Task ReadDirPreservesLiteralBackslashesAndFollowingEntries() => Session(async (client, ct) =>
+    {
+        var entries = await client.ReadDirAsync("/export", ct);
+        Assert.Equal([@"a\b", "next"], entries.Select(entry => entry.Name));
+    }, DirectoryPage(@"a\b", "next"));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("a/b")]
+    [InlineData("a\0b")]
+    public Task ReadDirRejectsInvalidReturnedComponents(string name) => Session(async (client, ct) =>
+    {
+        await Assert.ThrowsAsync<NfsException>(() => client.ReadDirAsync("/export", ct));
+    }, DirectoryPage(name));
+
+    private static Exchange DirectoryPage(params string[] names) =>
+        Call("readdir", Root, Export, GetFh, new(26, Page(0, 0), w =>
+        {
+            w.ULong(27);
+            ulong cookie = 3;
+            foreach (var name in names)
+            {
+                w.Bool(true); w.ULong(++cookie); w.Str(name);
+                w.UInt(0); w.UInt(0); // Empty attribute bitmap and values.
+            }
+            w.Bool(false); w.Bool(true);
+        }));
+
+    private static Action<XdrReader> Page(ulong cookie, ulong verifier) => r =>
+    {
+        Assert.Equal(cookie, r.ULong());
+        Assert.Equal(verifier, r.ULong());
+        Assert.Equal(16384u, r.UInt());
+        Assert.Equal(32768u, r.UInt());
+        Assert.Equal([0x100002u], NfsV4Bitmap.Decode(r).Masks);
+    };
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(13u)]
+    public Task NamespaceAndAnonymousIoReportPerOperationResults(uint error) => Session(async (client, ct) =>
+    {
+        async Task Check(Func<Task> call)
+        {
+            if (error == 0) await call();
+            else Assert.Equal(error, (await Assert.ThrowsAsync<NfsException>(call)).Status);
+        }
+        await Check(() => client.CreateAsync("/export", "dir", NfsV4FType.Dir, new() { Mode = 493 }, ct));
+        await Check(() => client.RenameAsync("/export", "a", "/export/dir", "b", ct));
+        await Check(() => client.RemoveAsync("/export", "dir", ct));
+        await Check(async () => Assert.Equal([1u], await client.SecInfoAsync("/export/file", ct)));
+        await Check(async () => Assert.Equal(new byte[] { 6 }, await client.ReadAsync("/export/file", 12, 3, ct)));
+        await Check(async () => Assert.Equal(2, await client.WriteAsync("/export/file", 12, Payload, NfsWriteStableHow.FileSync, ct)));
+    },
+    Call("create", Root, Export, new(6, r =>
+    {
+        Assert.Equal(2u, r.UInt());
+        Assert.Equal("dir", r.Str());
+        Assert.Equal([0u, 2u], NfsV4Bitmap.Decode(r).Masks);
+        Assert.Equal(4u, r.UInt());
+        Assert.Equal(493u, r.UInt());
+    }, error == 0 ? w => { Change(w); w.UInt(0); } : null, error)),
+    Call("rename", Root, Export, new(32), Root, Export, new(15, r => Assert.Equal("dir", r.Str())),
+        new(29, r => { Assert.Equal("a", r.Str()); Assert.Equal("b", r.Str()); },
+            error == 0 ? w => { Change(w); Change(w); } : null, error)),
+    Call("remove", Root, Export, new(28, r => Assert.Equal("dir", r.Str()), error == 0 ? Change : null, error)),
+    Call("secinfo", Root, Export, new(33, r => Assert.Equal("file", r.Str()),
+        error == 0 ? w => { w.UInt(1); w.UInt(1); } : null, error)),
+    Call("read", Root, Export, Leaf, new(25, r =>
+    {
+        Assert.Equal(new byte[16], r.FixedBytes(16));
+        Assert.Equal(12UL, r.ULong());
+        Assert.Equal(3u, r.UInt());
+    }, error == 0 ? w => { w.Bool(true); w.Opaque([6]); } : null, error)),
+    Call("write", Root, Export, Leaf, Write(new byte[16], error)));
+
+    private static readonly byte[] Payload = [6, 7];
+    private static readonly byte[] Initial = Enumerable.Repeat((byte)2, 16).ToArray();
+    private static readonly byte[] Confirmed = Enumerable.Repeat((byte)3, 16).ToArray();
+
+    private static Op Write(byte[] state, uint error) => new(38, r =>
+    {
+        Assert.Equal(state, r.FixedBytes(16));
+        Assert.Equal(12UL, r.ULong());
+        Assert.Equal(2u, r.UInt());
+        Assert.Equal(Payload, r.Opaque());
+    }, error == 0 ? w => { w.UInt(2); w.UInt(2); w.ULong(11); } : null, error);
+
+    private static Exchange Open(bool create, bool confirm, uint error = 0) =>
+        Call("open", Root, Export, new(18, r =>
+        {
+            Assert.Equal(0u, r.UInt());
+            Assert.Equal(2u, r.UInt());
+            Assert.Equal(0u, r.UInt());
+            Assert.Equal(42UL, r.ULong());
+            Assert.Equal("owner-42-0", r.Str());
+            Assert.Equal(create, r.Bool());
+            if (create)
+            {
+                Assert.Equal(1u, r.UInt()); // GUARDED4
+                Assert.Equal([0u, 2u], NfsV4Bitmap.Decode(r).Masks);
+                Assert.Equal(4u, r.UInt());
+                Assert.Equal(384u, r.UInt()); // private by default
+            }
+            Assert.Equal(0u, r.UInt()); // CLAIM_NULL
+            Assert.Equal("file", r.Str());
+        }, error == 0 ? w =>
+        {
+            w.FixedBytes(Initial); Change(w); w.UInt(confirm ? 2u : 0u); w.UInt(0); w.UInt(0);
+        } : null, error), GetFh);
+
+    private static Exchange Close(byte[] state, uint sequence, uint error = 0) =>
+        Call("close", PutFh, new(4, r =>
+        {
+            Assert.Equal(sequence, r.UInt());
+            Assert.Equal(state, r.FixedBytes(16));
+        }, error == 0 ? w => w.FixedBytes(new byte[16]) : null, error));
+
+    [Fact]
+    public Task GuardedCreationWithoutConfirmationUsesFirstCloseSequence() =>
+        Session((client, ct) => client.CreateAsync("/export", "file", NfsV4FType.Reg, null, ct),
+            Open(true, false), Close(Initial, 1));
+
+    [Theory]
+    [InlineData("success", 0u)]
+    [InlineData("open", 13u)]
+    [InlineData("confirm", 10025u)]
+    [InlineData("write", 28u)]
+    [InlineData("commit", 5u)]
+    [InlineData("close", 10026u)]
+    public Task OpenStateAndOwnerSequenceAreCarriedThroughCleanup(string failure, uint status)
+    {
+        var script = new List<Exchange> { Open(false, true, failure == "open" ? status : 0) };
+        if (failure != "open")
+            script.Add(Call("open-confirm", PutFh, new(20, r =>
+            {
+                Assert.Equal(Initial, r.FixedBytes(16));
+                Assert.Equal(1u, r.UInt());
+            }, failure == "confirm" ? null : w => w.FixedBytes(Confirmed), failure == "confirm" ? status : 0)));
+
+        if (failure is not ("open" or "confirm"))
+        {
+            script.Add(Call("write-commit", PutFh, Write(Confirmed, failure == "write" ? status : 0),
+                new(5, r => { Assert.Equal(12UL, r.ULong()); Assert.Equal(2u, r.UInt()); },
+                    failure == "commit" ? null : w => w.ULong(11), failure == "commit" ? status : 0)));
+            script.Add(Close(Confirmed, 2, failure == "close" ? status : 0));
+        }
+        return Session(async (client, ct) =>
+        {
+            Task<int> WriteFile() => client.OpenWriteCloseAsync("/export/file", 12, Payload, NfsWriteStableHow.FileSync, ct);
+            if (status == 0) Assert.Equal(2, await WriteFile());
+            else Assert.Equal(status, (await Assert.ThrowsAsync<NfsException>(WriteFile)).Status);
+        }, script.ToArray());
+    }
+
+    [Fact]
+    public Task NonTerminalEmptyPageFailsRatherThanLooping() => Session(async (client, ct) =>
+    {
+        var ex = await Assert.ThrowsAsync<NfsException>(() => client.ReadDirAsync("/export", ct));
+        Assert.Contains("progress", ex.Message);
+    }, Call("readdir", Root, Export, GetFh, new(26, Page(0, 0),
+        w => { w.ULong(0); w.Bool(false); w.Bool(false); })));
+
+    [Theory]
+    [InlineData("getattr")]
+    [InlineData("readdir")]
+    public Task MetadataErrorsAreNotDecodedAsSuccessfulPayloads(string tag) => Session(async (client, ct) =>
+    {
+        var ex = await Assert.ThrowsAsync<NfsException>(async () =>
+        {
+            if (tag == "getattr") await client.GetAttributesAsync("/export", ct);
+            else await client.ReadDirAsync("/export", ct);
+        });
+        Assert.Equal(13u, ex.Status);
+    }, tag == "getattr" ? Call(tag, Root, Export, new(9, FileMask, Error: 13)) :
+        Call(tag, Root, Export, GetFh, new(26, Page(0, 0), Error: 13)));
+
+    [Fact]
+    public Task UnsupportedMinorVersionHasNoResultPrefix() => Session(async (client, ct) =>
+    {
+        var ex = await Assert.ThrowsAsync<NfsException>(() => client.GetAttributesAsync("/", ct));
+        Assert.Equal(10021u, ex.Status);
+    }, (r, w) =>
+    {
+        r.ReadRemainingBytes();
+        w.UInt(10021); w.Str("getattr"); w.UInt(0);
+    });
+
+    [Fact]
+    public Task VerifierMismatchIsNotReportedAsACommittedWrite() => Session(async (client, ct) =>
+    {
+        var ex = await Assert.ThrowsAsync<NfsException>(() =>
+            client.OpenWriteCloseAsync("/export/file", 12, Payload, NfsWriteStableHow.FileSync, ct));
+        Assert.Contains("verifiers differ", ex.Message);
+    }, Open(false, false),
+    Call("write-commit", PutFh, Write(Initial, 0),
+        new(5, r => { r.ULong(); r.UInt(); }, w => w.ULong(12))),
+    Close(Initial, 1));
+
+    [Theory]
+    [InlineData("unexpected")]
+    [InlineData("trailing")]
+    [InlineData("short")]
+    public Task RejectsInconsistentAttributePayloads(string fault) => Session(async (client, ct) =>
+    {
+        await Assert.ThrowsAsync<NfsException>(() => client.GetAttributesAsync("/", ct));
+    }, Call("getattr", Root, new(9, FileMask, w =>
+    {
+        w.UInt(1);
+        w.UInt(fault == "unexpected" ? 1u << 19 : 1u << 4);
+        w.Opaque(new byte[fault == "short" ? 4 : fault == "trailing" ? 12 : 8]);
+    })));
+
+    [Fact]
+    public Task InvalidNamesAndUnsupportedCreationDoNotReachTheServer() => Session(async (client, ct) =>
+    {
+        await Assert.ThrowsAsync<NfsException>(() => client.GetAttributesAsync("/export/../other", ct));
+        await Assert.ThrowsAsync<NfsException>(() => client.RemoveAsync("/export", "a/b", ct));
+        await Assert.ThrowsAsync<NfsException>(() => client.RemoveAsync("/export", @"a\b", ct));
+        await Assert.ThrowsAsync<NfsException>(() => client.CreateAsync("/export", "file", NfsV4FType.Lnk, null, ct));
+        await Assert.ThrowsAsync<NfsException>(() =>
+            client.CreateAsync("/export", "file", NfsV4FType.Reg, new() { Uid = 1 }, ct));
+        await Assert.ThrowsAsync<NfsException>(() =>
+            client.OpenWriteCloseAsync("/", 0, Payload, NfsWriteStableHow.FileSync, ct));
+        Assert.Equal([1u], await client.SecInfoAsync("/file", ct));
+    }, Call("secinfo", Root, new(33, r => Assert.Equal("file", r.Str()), w => { w.UInt(1); w.UInt(1); })));
+
+    [Theory]
+    [InlineData("count")]
+    [InlineData("tag")]
+    [InlineData("order")]
+    [InlineData("status")]
+    [InlineData("suffix")]
+    [InlineData("truncated")]
+    [InlineData("trailing")]
+    public Task MalformedCompoundRetiresTheStream(string fault) => Session(async (client, ct) =>
+    {
+        var ex = await Assert.ThrowsAsync<NfsException>(() => client.GetAttributesAsync("/", ct));
+        Assert.NotEmpty(ex.Message);
+        var retired = await Assert.ThrowsAsync<NfsException>(() => client.GetAttributesAsync("/", ct));
+        Assert.Contains("not established", retired.Message);
+    }, (r, w) =>
+    {
+        r.ReadRemainingBytes();
+        w.UInt(fault == "status" ? 13u : 0u);
+        w.Str(fault == "tag" ? "other" : "getattr");
+        w.UInt(fault == "count" ? 1u : 2u);
+        w.UInt(fault == "order" ? 32u : 24u);
+        w.UInt(fault == "suffix" ? 2u : 0u);
+        w.UInt(9); w.UInt(0);
+        w.UInt(0); w.UInt(fault == "truncated" ? 4u : 0u);
+        if (fault == "trailing") w.UInt(0);
+    });
+}

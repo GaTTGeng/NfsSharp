@@ -194,12 +194,14 @@ public sealed record NfsClientOptions
     public GssCredentials? GssCredentials { get; init; }
     public string? GssTargetName { get; init; }
 
-    public void Validate()
+    public void Validate() => Validate(allowDirectNfs: false);
+
+    internal void Validate(bool allowDirectNfs)
     {
         // Hard-fail structural problems first: a null group list would break encoding later.
         if (AuxiliaryGroups is null)
             throw new NfsException("AuxiliaryGroups cannot be null.");
-        if (PortmapPort is <= 0 or > 65535)
+        if (PortmapPort < (allowDirectNfs ? 0 : 1) || PortmapPort > 65535)
             throw new NfsException($"Invalid portmap port: {PortmapPort}.");
         if (CommandTimeout < TimeSpan.Zero)
             throw new NfsException("CommandTimeout cannot be negative.");

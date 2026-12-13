@@ -284,11 +284,21 @@ public sealed class NfsV4Bitmap
     /// <summary>Decodes bitmap4: a word count followed by the masks.</summary>
     public static NfsV4Bitmap Decode(XdrReader reader)
     {
-        var count = (int)reader.UInt();
+        var count = ReadWordCount(reader);
         var masks = new uint[count];
         for (var i = 0; i < count; i++)
             masks[i] = reader.UInt();
         return new NfsV4Bitmap(masks);
+    }
+
+    // The implemented minor versions use at most three words. Accept some expansion
+    // but check the enclosing record before allocating or iterating over a peer count.
+    internal static int ReadWordCount(XdrReader reader)
+    {
+        var count = reader.UInt();
+        if (count > 64 || count > reader.Remaining / 4)
+            throw new NfsException($"Invalid NFSv4 bitmap word count: {count}.");
+        return (int)count;
     }
 
     /// <summary>Builds a bitmap from individual attribute numbers.</summary>
@@ -334,10 +344,11 @@ public static class NfsV4Attr
     public const uint CaseInsensitive = 16;
     public const uint CasePreserving = 17;
     public const uint ChownRestricted = 18;
-    public const uint Fileid = 19;
-    public const uint FilesAvail = 20;
-    public const uint FilesFree = 21;
-    public const uint FilesTotal = 22;
+    public const uint Filehandle = 19;
+    public const uint Fileid = 20;
+    public const uint FilesAvail = 21;
+    public const uint FilesFree = 22;
+    public const uint FilesTotal = 23;
     public const uint FsLocations = 24;
     public const uint Hidden = 25;
     public const uint Homogeneous = 26;
@@ -361,11 +372,13 @@ public static class NfsV4Attr
     public const uint SpaceTotal = 44;
     public const uint SpaceUsed = 45;
     public const uint TimeAccess = 47;
-    public const uint TimeBackup = 48;
-    public const uint TimeCreate = 49;
-    public const uint TimeDelta = 50;
-    public const uint TimeMetadata = 51;
-    public const uint TimeModify = 52;
+    public const uint TimeAccessSet = 48;
+    public const uint TimeBackup = 49;
+    public const uint TimeCreate = 50;
+    public const uint TimeDelta = 51;
+    public const uint TimeMetadata = 52;
+    public const uint TimeModify = 53;
+    public const uint TimeModifySet = 54;
     public const uint MountedOnFileid = 55;
     public const uint DirNotifDelay = 56;
     public const uint DirentNotifDelay = 57;
@@ -420,7 +433,9 @@ public sealed class NfsV4CompoundResponse
     public List<NfsV4OperationResult> Results { get; set; } = new();
 
     /// <summary>Decodes COMPOUND4res: status, tag echo, then the per-operation result array.</summary>
-    public static NfsV4CompoundResponse Decode(XdrReader reader)
+    public static NfsV4CompoundResponse Decode(XdrReader reader) => Decode(reader, null, null);
+
+    internal static NfsV4CompoundResponse Decode(XdrReader reader, string? tag, NfsV4Op[]? expected)
     {
         ArgumentNullException.ThrowIfNull(reader);
 
@@ -431,23 +446,44 @@ public sealed class NfsV4CompoundResponse
             Tag = reader.Str()
         };
 
-        var count = checked((int)reader.UInt());
+        if (tag is not null && response.Tag != tag)
+            throw new NfsException("NFSv4 COMPOUND tag does not match the request.");
+        var count = reader.UInt();
+        if (count > 4096 || count > reader.Remaining / 8 ||
+            (expected is not null && (count > expected.Length ||
+                (response.Status == NfsV4Status.Ok && count != expected.Length))))
+            throw new NfsException($"Invalid NFSv4 COMPOUND result count: {count}.");
+
         for (var i = 0; i < count; i++)
         {
             // Every result begins with its operation number and per-op status.
             var op = (NfsV4Op)reader.UInt();
             var status = reader.UInt();
+            var last = i == count - 1;
+            if (expected is not null && op != expected[i] &&
+                !(op == NfsV4Op.Illegal && status == NfsV4Status.OpIllegal))
+                throw new NfsException($"NFSv4 COMPOUND op[{i}] expected {expected[i]}, received {op}.");
+            if (status != (last ? response.Status : NfsV4Status.Ok))
+                throw new NfsException($"NFSv4 COMPOUND op[{i}] {op} status {status} does not match the result prefix.");
+
+            // SETCLIENTID has a clientaddr4 error arm, not a void result.
+            if (op == NfsV4Op.SetClientId && status == NfsV4Status.ClidInUse)
+            {
+                reader.SkipOpaque();
+                reader.SkipOpaque();
+            }
             response.Results.Add(new NfsV4OperationResult
             {
                 Op = op,
                 Status = status,
-                // Non-OK results carry no payload on the wire; only OK ops need bytes captured.
                 Data = status == NfsV4Status.Ok
-                    ? CaptureOperationResult(op, reader, i == count - 1)
+                    ? CaptureOperationResult(op, reader, last)
                     : null
             });
         }
 
+        if (expected is not null && reader.Remaining != 0)
+            throw new NfsException($"NFSv4 COMPOUND has {reader.Remaining} trailing bytes.");
         return response;
     }
 
@@ -470,6 +506,7 @@ public sealed class NfsV4CompoundResponse
             case NfsV4Op.SetClientIdConfirm:
                 break;
             case NfsV4Op.Close:
+            case NfsV4Op.OpenConfirm:
                 CaptureStateId(writer, reader);
                 break;
             case NfsV4Op.Commit:
@@ -574,7 +611,8 @@ public sealed class NfsV4CompoundResponse
     private static void CaptureBitmap(XdrWriter writer, XdrReader reader)
     {
         // bitmap4: word count followed by that many 32-bit words.
-        var count = CaptureUInt(writer, reader);
+        var count = NfsV4Bitmap.ReadWordCount(reader);
+        writer.UInt((uint)count);
         for (var i = 0; i < count; i++)
             CaptureUInt(writer, reader);
     }
@@ -696,6 +734,8 @@ public sealed class NfsV4CompoundResponse
     private static void CaptureSecInfo(XdrWriter writer, XdrReader reader)
     {
         var count = CaptureUInt(writer, reader);
+        if (count > 1024 || count > reader.Remaining / 4)
+            throw new NfsException($"Invalid NFSv4 SECINFO flavor count: {count}.");
         for (var i = 0; i < count; i++)
         {
             var flavor = CaptureUInt(writer, reader);
