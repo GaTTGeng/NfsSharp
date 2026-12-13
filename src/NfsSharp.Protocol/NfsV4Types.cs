@@ -478,7 +478,7 @@ public sealed class NfsV4CompoundResponse
                 Op = op,
                 Status = status,
                 Data = status == NfsV4Status.Ok
-                    ? CaptureOperationResult(op, reader, last)
+                    ? CaptureOperationResult(op, reader, last, expected is not null)
                     : null
             });
         }
@@ -492,7 +492,7 @@ public sealed class NfsV4CompoundResponse
     /// Copies one operation's result payload into a standalone reader so callers can decode it
     /// later while this method keeps the COMPOUND reader positioned at the next operation.
     /// </summary>
-    private static XdrReader CaptureOperationResult(NfsV4Op op, XdrReader reader, bool isLast)
+    private static XdrReader CaptureOperationResult(NfsV4Op op, XdrReader reader, bool isLast, bool requestKnown)
     {
         var writer = new XdrWriter();
         // Mirror each op's result layout exactly so the COMPOUND reader lands on the next op header.
@@ -557,6 +557,11 @@ public sealed class NfsV4CompoundResponse
                 // clientid4 assigner, then the 8-byte non-opaque callback verifier.
                 CaptureULong(writer, reader);
                 CaptureFixedBytes(writer, reader, 8);
+                break;
+            // Only the internal, correlated session decoder expects SEQUENCE.
+            // Leave the standalone decoder and v4.0 request gate unchanged.
+            case NfsV4Op.Sequence when requestKnown:
+                CaptureFixedBytes(writer, reader, 16 + 5 * sizeof(uint));
                 break;
             case NfsV4Op.Seek:
                 // eof flag, then the offset of the located hole/data boundary.

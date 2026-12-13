@@ -39,6 +39,32 @@ The existing image pins Ganesha 4.3. The override selects minor version 0, AUTH_
 
 The second scenario uses a 1,024-byte READDIR limit and enough names to require continuation. It then moves a file into a child directory and checks both listings, the file ID and the bytes read back. To inspect the operation results on the disposable server, append `LOG { COMPONENTS { NFS_V4 = FULL_DEBUG; NFSPROTO = DEBUG; } }` to a **temporary copy** of the fixture configuration before startup and mount that copy instead. Check the server log for successful `OP_OPEN_CONFIRM` and the `{PUTFH, READDIR}` continuation as well as the initial READDIR. Keep detailed logs private; they may include filehandles.
 
+## Internal NFSv4.1 metadata fixture
+
+This is **not** a public client connection test. The opt-in test uses a separate, read-only Ganesha 4.3 MEM export and an existing RPC stream on loopback TCP 20491. Reserve that port on a dedicated Linux host. Never point the test at an existing export. The v4.0 fixture is not interchangeable.
+
+From the repository root with Docker and the repository SDKs:
+
+```bash
+(
+  set -e
+  docker build -t nfssharp-v41-test tests/integration/nfs-server
+  id=$(docker run -d --rm -p 127.0.0.1:20491:20491/tcp \
+    -v "$PWD/tests/integration/nfs-server/ganesha-v41.conf:/etc/ganesha/ganesha.conf:ro" \
+    nfssharp-v41-test)
+  trap 'docker stop "$id" >/dev/null' EXIT
+  for i in {1..30}; do
+    if docker exec "$id" rpcinfo -n 20491 -t 127.0.0.1 100003 4 >/dev/null 2>&1; then break; fi
+    sleep 1
+  done
+  docker exec "$id" rpcinfo -n 20491 -t 127.0.0.1 100003 4
+  NFSSHARP_RUN_NFSV41_INTEGRATION=1 dotnet test tests/NfsSharp.Tests/NfsSharp.Tests.csproj \
+    -c Release --filter "Category=NfsV41Integration"
+)
+```
+
+Only minor version 1 is enabled. AUTH_SYS uses UID/GID 65534 on an unprivileged source port. The test checks a single session, directory types before and after one missing name, then session and client ID cleanup. It never creates or modifies files. The [evidence matrix](../../docs/nfs-compatibility.md#nfsv41-session-operations) separates these results from local slot tests and the public gate.
+
 ## Kerberos integration fixture
 
 ### NFS-Ganesha Kerberos fixture
