@@ -72,21 +72,38 @@ An implemented method without real-server verification remains partial or experi
 
 The high-level `NfsClient` remains NFSv3-only. The following evidence is for the **experimental** direct `NfsV4Client` in the source tree, not the published 1.4.0 package. No v4.0 result establishes v4.1 session or v4.2 interoperability.
 
-[Deterministic fixtures](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) exercise the public API over loopback with independent RFC operation and attribute numbers. [Opt-in integration](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs) exercised **NFS-Ganesha 4.3 and 6.5**, each with a disposable MEM export at `/export`, NFSv4.0 only, TCP 2049, AUTH_SYS UID/GID 0, numeric owners and an unprivileged source port. Both passed the same API scenario on Linux/.NET 9. This is one server family. See [fixture instructions](../tests/integration/README.md#experimental-nfsv40-fixture).
+[Deterministic fixtures](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) exercise the public API over loopback with independent RFC operation and attribute numbers. [Opt-in integration](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs) exercised **NFS-Ganesha 4.3 and 6.5**, each with a disposable MEM export at `/export`, NFSv4.0 only, TCP 2049, AUTH_SYS UID/GID 0, numeric owners and an unprivileged source port. Both passed the same two API scenarios on Linux/.NET 9. This is one server family. See [fixture instructions](../tests/integration/README.md#experimental-nfsv40-fixture).
 
 | Direct API | v4.0 level | Evidence and limits |
 | --- | --- | --- |
 | `ConnectAsync` (both overloads) | Partial | SETCLIENTID and SETCLIENTID_CONFIRM with the server verifier. Both servers used `PortmapPort = 0` (direct 2049); the positive-port GETPORT path is fixture-tested. No RPCSEC_GSS. |
 | `CompoundAsync` | Partial | Both servers via the helpers below. The wire peer checks procedure 1, tag, count, order, the successful prefix through the first failure, and final status. Raw calls return the prefix; helpers throw `NfsException` with the failing status. This is not support for arbitrary opcode unions. |
 | `GetAttributesAsync` | Partial | Root-relative LOOKUP, mode, size, timestamps and middle-LOOKUP NOENT. The wire test uses bits 47 and 53 for access and modification times; `DateTime` truncates to 100 ns. |
-| `ReadDirAsync` | Partial | GETFH, type and fileid (bit 20), empty and single-entry directories. Verifier/cookie continuation by handle and non-progress errors are wire-tested; no snapshot guarantee during concurrent mutation. |
+| `ReadDirAsync` | Partial | GETFH, type and fileid (bit 20), empty, single-entry and multi-page directories. A 1,024-byte limit forces continuation by handle on both servers. The peer checks the cookie, verifier, stale handle and non-progress cases. No snapshot guarantee during concurrent mutation. |
 | `SecInfoAsync` | Partial | Resolves the parent and reports AUTH_SYS. Listing flavors does not negotiate them. |
 | `CreateAsync` | Partial | Directory CREATE; regular file via GUARDED OPEN and CLOSE, including EXIST. Only optional mode is accepted (regular files default to 0600). Other types and attributes are unsupported. |
-| `RenameAsync`, `RemoveAsync` | Partial | Same-directory rename, file and empty directory removal. SAVEFH cross-directory ordering is wire-tested only. No cross-file-system or replacement guarantee. |
+| `RenameAsync`, `RemoveAsync` | Partial | Same-directory rename, file and empty directory removal. Both servers also moved a file into a child directory with SAVEFH/RENAME, preserving file ID and content. No cross-file-system or replacement guarantee. |
 | `ReadAsync`, `WriteAsync` | Partial | Anonymous stateid on both servers. One request, possibly short; the caller handles offsets/counts. The integer WRITE result is not a durability guarantee. |
 | `OpenWriteCloseAsync` | Partial | Existing file only. OPEN/GETFH, conditional OPEN_CONFIRM, WRITE/COMMIT and independent CLOSE. Owner sequence, confirmed stateid, verifier mismatch and cleanup on failure have dedicated wire cases. No automatic replay. |
 | `SeekAsync`, `AllocateAsync`, `DeallocateAsync`, `CopyAsync`, `CloneAsync` | Gated | Require v4.2 and are not exercised by this v4.0 suite. |
 | Locks, delegations, callbacks, lease renewal, reclaim/recovery | Unsupported | No lock manager, callback service, background renewal, replay cache or reboot recovery. The client does not advertise a callback endpoint. |
+
+### NFSv4.0 operation evidence
+
+For the two MEM scenarios above, each of the 19 opcodes emitted by the v4.0 helpers returned `NFS4_OK` at least once on **each** server version, including OPEN_CONFIRM and PUTFH followed by READDIR. This was checked in the disposable servers' operation logs, not inferred from a successful connection. No operation in this set returned NOTSUPP. The scope excludes arbitrary operations passed to `CompoundAsync`.
+
+The **scripted peer** checks the following representative [protocol errors](https://www.rfc-editor.org/rfc/rfc7530#section-13) in addition to successful replies. The table omits the `NFS4ERR_` prefix. These are not claims that both servers produced every error.
+
+| Operation | Scripted error |
+| --- | --- |
+| SETCLIENTID, SETCLIENTID_CONFIRM | CLID_INUSE, STALE_CLIENTID respectively |
+| PUTROOTFH, LOOKUP | DELAY, NOENT respectively |
+| GETFH, PUTFH, SAVEFH | SERVERFAULT after OPEN, STALE during continuation, RESOURCE before destination lookup |
+| GETATTR, READDIR, SECINFO | ACCESS for each |
+| CREATE, REMOVE, RENAME | ACCESS for each |
+| OPEN, OPEN_CONFIRM | EXIST for guarded creation or ACCESS for an existing-file open; BAD_STATEID for confirmation |
+| READ, WRITE | ACCESS for both; NOSPC for stateful WRITE |
+| COMMIT, CLOSE | IO, BAD_SEQID respectively |
 
 A truncated record, malformed response envelope or interrupted in-flight exchange retires the connection. A failed WRITE or COMMIT still gets a bounded CLOSE attempt when possible. An unconfirmed or uncertain open may remain on the server until lease expiry. Reconnect explicitly and check the destination before retrying a mutation. The client limits a COMPOUND to 4,096 operations and a directory listing to 1,000,000 entries.
 
