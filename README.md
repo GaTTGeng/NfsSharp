@@ -9,7 +9,7 @@
 
 NfsSharp is a managed NFS client SDK for .NET. It provides asynchronous APIs for discovering exports, mounting an export, browsing directories, reading and writing files, managing links and attributes, and querying file-system capabilities without invoking native NFS command-line tools.
 
-The high-level `NfsClient` facade currently supports NFSv3 over TCP. A lower-level `NfsV4Client` provides experimental NFSv4.0, NFSv4.1, and NFSv4.2 COMPOUND APIs; that surface is not yet covered by the same compatibility and integration guarantees as the NFSv3 client.
+The high-level `NfsClient` facade currently supports NFSv3 over TCP. In this source tree, `NfsV4Client` provides experimental NFSv4.0 COMPOUND operations only. It rejects NFSv4.1 and NFSv4.2 before connecting, without falling back to v4.0.
 
 ## Packages
 
@@ -114,13 +114,13 @@ Console.WriteLine($"{attributes.Size} bytes");
 - ACCESS, READLINK, COMMIT, FSSTAT, FSINFO, and PATHCONF.
 - Configurable retries, timeouts, socket options, directory caching, logging, and AUTH_SYS identity.
 - RPCSEC_GSS negotiation/extension hooks, fail-closed context/data reply-verifier checks, and protected-body validation for integrity/privacy services. `WithKerberos` creates and disposes an independent mechanism for each mounted session and currently uses the Linux MIT GSSAPI mechanism (`libgssapi_krb5.so.2`) with the process credential cache; explicit credentials and other platforms are not supported. `NoOpGssMechanism` is restricted to protocol fixtures and rejected in client configuration. The [Kerberos fixtures](tests/integration/README.md#kerberos-integration-fixture) verify both NFS-Ganesha 4.3 and Ubuntu 24.04 Linux kernel NFS (`nfs-kernel-server` + `gssproxy`) on Linux for context lifecycle, concurrent calls, data I/O, authorization, verifier/body tampering, expiry rollover, service keytab rekey, credential-cache destruction, and server restart/context reset; non-Linux platforms, explicit credentials, and transparent context refresh remain unsupported/unverified.
-- Experimental NFSv4.0, NFSv4.1, and NFSv4.2 COMPOUND operations through `NfsV4Client`.
+- Experimental NFSv4.0 COMPOUND operations through `NfsV4Client` (minor version `0`).
 
 ## Current Scope
 
 - NFSv3 over TCP is the primary supported protocol and the only protocol exposed by the high-level facade.
 - NFSv2 is not implemented.
-- NFSv4 remains experimental. A [partial v4.0 operation matrix](docs/nfs-compatibility.md#nfsv4-boundary) covers wire fixtures and NFS-Ganesha MEM over TCP/AUTH_SYS. Locks, callbacks and lease recovery are unsupported; v4.1 and v4.2 have no equivalent server evidence.
+- NFSv4 remains experimental. A [partial v4.0 operation matrix](docs/nfs-compatibility.md#nfsv4-boundary) covers wire fixtures and NFS-Ganesha MEM over TCP/AUTH_SYS. Locks, callbacks and lease recovery are unsupported. `CompoundAsync` rejects nonzero minor versions and opcodes outside the v4.0 request range.
 - End-to-end behavior depends on the server's export policy, identity mapping, firewall, rpcbind, and mountd configuration.
 - The automated suite covers protocol encoding and local behavior. CI runs the NFSv3 integration suite against NFS-Ganesha and the Ubuntu Linux kernel NFS server; a broader server interoperability matrix remains a roadmap item.
 
