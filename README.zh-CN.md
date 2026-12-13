@@ -93,7 +93,7 @@ await client.UnMountDeviceAsync();
 
 - 基于 TCP 的 NFSv3 是当前主要支持的协议，也是高层 facade 唯一暴露的协议。
 - 尚未实现 NFSv2。
-- NFSv4 API 仍处于实验阶段，尚缺少专门的自动化测试和多服务端集成验证。
+- NFSv4 仍处于实验阶段。[v4.0 操作矩阵](docs/nfs-compatibility.md#nfsv4-boundary)列出了协议测试和 NFS-Ganesha MEM（TCP/AUTH_SYS）的有限实测结果，不支持锁、回调和租约恢复。v4.1、v4.2 尚无同等服务端验证。
 - 端到端行为取决于服务端导出策略、身份映射、防火墙、rpcbind 和 mountd 配置。
 - 自动化测试覆盖协议编码和本地行为；CI 会针对 NFS-Ganesha 和 Ubuntu Linux 内核 NFS 服务端运行 NFSv3 集成测试。更广泛的服务端互操作矩阵仍属于后续路线图。
 

@@ -1,4 +1,6 @@
-# NFSv3 Integration Tests
+# NFS Integration Tests
+
+## NFSv3 fixtures
 
 The integration suite runs the same server-independent assertions against two maintained NFS implementations:
 
@@ -8,6 +10,32 @@ The integration suite runs the same server-independent assertions against two ma
 Both fixtures expose only NFSv3 over TCP and use explicit AUTH_SYS identities. The Ganesha container does not mount an NFS file system on the host. The kernel fixture exports a dedicated local directory and requires root privileges to install and configure the server.
 
 The AUTH_SYS fixtures do not configure Kerberos. Two separate disposable MIT Kerberos fixtures — an isolated NFS-Ganesha container and an Ubuntu 24.04 Linux kernel NFS fixture (`nfs-kernel-server` + `gssproxy`) — exercise the Linux MIT GSSAPI mechanism as described below.
+
+## Experimental NFSv4.0 fixture
+
+This separate, opt-in scenario uses only a disposable Ganesha MEM export. **Do not run against a real export**: the test creates, writes, renames and removes its own temporary objects. Use a dedicated host with loopback TCP 2049 free. Do not run the NFSv3 fixture at the same time.
+
+From the repository root on Linux, with Docker and the repository SDKs:
+
+```bash
+(
+  set -e
+  docker build -t nfssharp-v40-test tests/integration/nfs-server
+  id=$(docker run -d --rm -p 127.0.0.1:2049:2049/tcp \
+    -v "$PWD/tests/integration/nfs-server/ganesha-v40.conf:/etc/ganesha/ganesha.conf:ro" \
+    nfssharp-v40-test)
+  trap 'docker stop "$id" >/dev/null' EXIT
+  for i in {1..30}; do
+    if docker exec "$id" rpcinfo -n 2049 -t 127.0.0.1 100003 4 >/dev/null 2>&1; then break; fi
+    sleep 1
+  done
+  docker exec "$id" rpcinfo -n 2049 -t 127.0.0.1 100003 4
+  NFSSHARP_RUN_NFSV40_INTEGRATION=1 dotnet test tests/NfsSharp.Tests/NfsSharp.Tests.csproj \
+    -c Release --filter "Category=NfsV40Integration"
+)
+```
+
+The existing image pins Ganesha 4.3. The override selects minor version 0, AUTH_SYS and numeric owners. This is an operation check, not a grace-period, delegation or recovery test. The ordinary suite runs the scripted wire peer without Docker.
 
 ## Kerberos integration fixture
 
