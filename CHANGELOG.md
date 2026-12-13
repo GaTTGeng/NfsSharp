@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The experimental `NfsV4Client` now rejects v4.1 and v4.2 before connecting. Raw COMPOUND requests must declare minor version 0 and only v4.0 request opcodes. See the [minor-version matrix](docs/nfs-compatibility.md#nfsv4-boundary) for the exact gate and v4.0 test coverage.
+
+### Fixed
+
+- Corrected v4.0 client registration, COMPOUND framing and error handling, regular-file creation, stateful write cleanup and directory continuation. Recompile callers that inlined older `NfsV4Attr` constants for file IDs, file counts or timestamps.
+
 ## [1.4.0] - 2026-11-27
 
 ### Changed

@@ -73,15 +73,25 @@ An implemented method without real-server verification remains partial or experi
 
 The high-level `NfsClient` remains NFSv3-only. The following evidence is for the **experimental** direct `NfsV4Client` in the source tree, not the published 1.4.0 package. No v4.0 result establishes v4.1 session or v4.2 interoperability.
 
+| Minor version | Public behavior | Evidence and tracking |
+| --- | --- | --- |
+| [4.0](#nfsv40-client-coverage) | **Experimental**; the listed helpers are **partial**. | [Scripted peer](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) and [NFS-Ganesha 4.3 and 6.5 MEM](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs), TCP/AUTH_SYS. [Timestamps #93](https://github.com/GaTTGeng/NfsSharp/issues/93), [operation baseline #111](https://github.com/GaTTGeng/NfsSharp/issues/111). |
+| [4.1](#nfsv41-session-operations) | **Gated**; no session or session-bound operations. | Local rejection, channel fields and synthetic slot outcomes only. [Session setup #92](https://github.com/GaTTGeng/NfsSharp/issues/92), [recovery #112](https://github.com/GaTTGeng/NfsSharp/issues/112). |
+| [4.2](#nfsv42-advanced-operations) | **Gated**; none of the five advanced helpers can run. | Local rejection and two private argument fixtures only. [Per-operation validation #113](https://github.com/GaTTGeng/NfsSharp/issues/113). |
+
+**Implemented** means code exists, not that it can be called or is supported. Neither gated version has evidence of interoperability with any server, transport or authentication mode. In particular, the NFSv3 Kerberos tests do not apply to any minor version of NFSv4.
+
 **Session gate.** Only minor version 0 is accepted. `ConnectAsync` rejects other minor versions before name resolution, port discovery or connection. On a v4.0 connection, `CompoundAsync` rejects a nonzero request minor version or any declared operation outside the [v4.0 request range](https://www.rfc-editor.org/rfc/rfc7530#section-15.2.4) (3–39) before sending any part of the call. It neither downgrades a request nor validates arbitrary raw argument bytes for the caller.
 
 Enabling v4.1 or v4.2 requires complete [CREATE_SESSION channel negotiation](https://www.rfc-editor.org/rfc/rfc8881#section-18.36), session and slot state, [SEQUENCE](https://www.rfc-editor.org/rfc/rfc8881#section-18.46) on session-bound calls, wire tests and server interoperability evidence. Protocol model types alone do not provide a session.
 
-[Deterministic fixtures](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) exercise the public API over loopback with independent RFC operation and attribute numbers. [Opt-in integration](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs) exercised **NFS-Ganesha 4.3 and 6.5**, each with a disposable MEM export at `/export`, NFSv4.0 only, TCP 2049, AUTH_SYS UID/GID 0, numeric owners and an unprivileged source port. Both passed the same two API scenarios on Linux/.NET 9. This is one server family. See [fixture instructions](../tests/integration/README.md#experimental-nfsv40-fixture).
+### NFSv4.0 client coverage
+
+[Deterministic fixtures](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) exercise the public API over loopback with independent RFC operation and attribute numbers. [Opt-in integration](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs) exercised **NFS-Ganesha 4.3 and 6.5**, each with a disposable MEM export at `/export`, NFSv4.0 only, TCP 2049, AUTH_SYS UID/GID 0, numeric owners and an unprivileged source port. Both passed the same two API scenarios on Linux/.NET 9. This is one server family. The [repository fixture](../tests/integration/README.md#experimental-nfsv40-fixture) pins 4.3; 6.5 was a [separate run](https://github.com/GaTTGeng/NfsSharp/pull/144).
 
 | Direct API | v4.0 level | Evidence and limits |
 | --- | --- | --- |
-| `ConnectAsync` (both overloads) | Partial | SETCLIENTID and SETCLIENTID_CONFIRM with the server verifier. Both servers used `PortmapPort = 0` (direct 2049); the positive-port GETPORT path is fixture-tested. No RPCSEC_GSS. |
+| `ConnectAsync` | Partial | SETCLIENTID and SETCLIENTID_CONFIRM with the server verifier. Both servers used explicit minor 0 and `PortmapPort = 0` (direct 2049). The peer tests GETPORT; the convenience overload forwards to minor 0 with default options. [RPCSEC_GSS is rejected locally](../tests/NfsSharp.Tests/NfsProtocolTests.cs). |
 | `CompoundAsync` | Partial | Both servers via the helpers below. The wire peer checks procedure 1, tag, count, order, the successful prefix through the first failure, and final status. Raw calls return the prefix; helpers throw `NfsException` with the failing status. This is not support for arbitrary opcode unions. |
 | `GetAttributesAsync` | Partial | Root-relative LOOKUP, mode, size, timestamps and middle-LOOKUP NOENT. The wire test uses bits 47 and 53 for access and modification times; `DateTime` truncates to 100 ns. |
 | `ReadDirAsync` | Partial | GETFH, type and fileid (bit 20), empty, single-entry and multi-page directories. A 1,024-byte limit forces continuation by handle on both servers. The peer checks the cookie, verifier, stale handle and non-progress cases. No snapshot guarantee during concurrent mutation. |
@@ -90,37 +100,54 @@ Enabling v4.1 or v4.2 requires complete [CREATE_SESSION channel negotiation](htt
 | `RenameAsync`, `RemoveAsync` | Partial | Same-directory rename, file and empty directory removal. Both servers also moved a file into a child directory with SAVEFH/RENAME, preserving file ID and content. No cross-file-system or replacement guarantee. |
 | `ReadAsync`, `WriteAsync` | Partial | Anonymous stateid on both servers. One request, possibly short; the caller handles offsets/counts. The integer WRITE result is not a durability guarantee. |
 | `OpenWriteCloseAsync` | Partial | Existing file only. OPEN/GETFH, conditional OPEN_CONFIRM, WRITE/COMMIT and independent CLOSE. Owner sequence, confirmed stateid, verifier mismatch and cleanup on failure have dedicated wire cases. No automatic replay. |
-| `SeekAsync`, `AllocateAsync`, `DeallocateAsync`, `CopyAsync`, `CloneAsync` | Gated | Require v4.2. The v4.0 peer tests local rejection only. |
 | Locks, delegations, callbacks, lease renewal, reclaim/recovery | Unsupported | No lock manager, callback service, background renewal, replay cache or reboot recovery. The client does not advertise a callback endpoint. |
 
 ### NFSv4.0 operation evidence
 
-For the two MEM scenarios above, each of the 19 opcodes emitted by the v4.0 helpers returned `NFS4_OK` at least once on **each** server version, including OPEN_CONFIRM and PUTFH followed by READDIR. This was checked in the disposable servers' operation logs, not inferred from a successful connection. No operation in this set returned NOTSUPP. The scope excludes arbitrary operations passed to `CompoundAsync`.
+For the two MEM scenarios above, each of the 19 opcodes emitted by the v4.0 helpers returned `NFS4_OK` at least once on **each** server version, including OPEN_CONFIRM and PUTFH followed by READDIR. This was checked in the disposable servers' operation logs, not inferred from a successful connection. No operation in this set returned NOTSUPP. The 18 other request opcodes in the v4.0 range have no dedicated helpers or interoperability claim. A raw `CompoundAsync` request passing the version check is not evidence that its result can be decoded.
+
+The [integration scenarios](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs) exercise different parts of the table:
+
+- `GaneshaMem_AuthSys_ExercisesV40ThroughThePublicClient` checks security flavors, guarded creation and collision, literal directory names, stateful and anonymous I/O, metadata, same-directory rename and removal.
+- `GaneshaMem_ContinuesByHandleAndMovesBetweenDirectories` forces READDIR continuation, then checks file identity and bytes across a directory move.
 
 The **scripted peer** checks the following representative [protocol errors](https://www.rfc-editor.org/rfc/rfc7530#section-13) in addition to successful replies. The table omits the `NFS4ERR_` prefix. These are not claims that both servers produced every error.
 
-| Operation | Scripted error |
-| --- | --- |
-| SETCLIENTID, SETCLIENTID_CONFIRM | CLID_INUSE, STALE_CLIENTID respectively |
-| PUTROOTFH, LOOKUP | DELAY, NOENT respectively |
-| GETFH, PUTFH, SAVEFH | SERVERFAULT after OPEN, STALE during continuation, RESOURCE before destination lookup |
-| GETATTR, READDIR, SECINFO | ACCESS for each |
-| CREATE, REMOVE, RENAME | ACCESS for each |
-| OPEN, OPEN_CONFIRM | EXIST for guarded creation or ACCESS for an existing-file open; BAD_STATEID for confirmation |
-| READ, WRITE | ACCESS for both; NOSPC for stateful WRITE |
-| COMMIT, CLOSE | IO, BAD_SEQID respectively |
+| Operation | Example public entry point | Scripted error |
+| --- | --- | --- |
+| SETCLIENTID, SETCLIENTID_CONFIRM | `ConnectAsync` | CLID_INUSE, STALE_CLIENTID respectively |
+| PUTROOTFH, LOOKUP | `CompoundAsync`, `GetAttributesAsync` | DELAY, NOENT respectively |
+| GETFH, PUTFH | `OpenWriteCloseAsync`, `ReadDirAsync` | SERVERFAULT after OPEN, STALE during continuation |
+| SAVEFH, RENAME | `RenameAsync` | RESOURCE before destination lookup, ACCESS at RENAME |
+| GETATTR, READDIR, SECINFO | `GetAttributesAsync`, `ReadDirAsync`, `SecInfoAsync` | ACCESS for each |
+| CREATE, REMOVE | `CreateAsync` (directory), `RemoveAsync` | ACCESS for each |
+| OPEN, OPEN_CONFIRM | `CreateAsync` (regular file), `OpenWriteCloseAsync` | EXIST for guarded creation or ACCESS for an existing-file open; BAD_STATEID for confirmation |
+| READ, WRITE | `ReadAsync`, `WriteAsync`, `OpenWriteCloseAsync` | ACCESS for both; NOSPC for stateful WRITE |
+| COMMIT, CLOSE | `OpenWriteCloseAsync` (both), `CreateAsync` (CLOSE for regular files) | IO, BAD_SEQID respectively |
 
-A truncated record, malformed response envelope or interrupted in-flight exchange retires the connection. A failed WRITE or COMMIT still gets a bounded CLOSE attempt when possible. An unconfirmed or uncertain open may remain on the server until lease expiry. Reconnect explicitly and check the destination before retrying a mutation. The client limits a COMPOUND to 4,096 operations and a directory listing to 1,000,000 entries.
+The client sends one COMPOUND at a time and does not apply NFSv3 retries. A truncated record, malformed response envelope or interrupted in-flight exchange retires the connection. A failed WRITE or COMMIT still gets a bounded CLOSE attempt when possible. An unconfirmed or uncertain open may remain on the server until lease expiry. Reconnect explicitly and check the destination before retrying a mutation. The client limits a COMPOUND to 4,096 operations and a directory listing to 1,000,000 entries.
 
 `NfsV4Attr` numeric constants for fileid, file counts and several times now match [RFC 7531](https://www.rfc-editor.org/rfc/rfc7531). Recompile callers that inlined older constant values.
 
-### NFSv4.1 CREATE_SESSION fields (XDR only)
+### NFSv4.1 session operations
+
+There is no public session API. The [protocol model](../src/NfsSharp.Protocol/NfsV4Types.cs) exposes `NfsV4SessionInfo` and opcode names, not a live session. The [gate tests](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) cover connection attempts with minor versions 1 and 2, conflicting raw request versions, and every declared opcode from 40 through 71 on a v4.0 connection. These are local errors, not server replies.
+
+| Operation | Evidence behind the gate | Missing behavior |
+| --- | --- | --- |
+| EXCHANGE_ID | Raw opcode rejection only | No client identity exchange. |
+| CREATE_SESSION | [Channel field fixtures](#nfsv41-create_session-fields-xdr-only) | No full request, response or negotiated session ID. |
+| SEQUENCE | [Synthetic slot tests](#nfsv41-slot-policy-local-tests-only) | No SEQUENCE on the wire or multi-operation session COMPOUND. |
+| BIND_CONN_TO_SESSION, DESTROY_SESSION, DESTROY_CLIENTID, RECLAIM_COMPLETE | Raw opcode rejection only | No binding, teardown, reconnect or recovery after restart. |
+| Other v4.1 operations, including BACKCHANNEL_CTL | Raw opcode rejection only | No usable backchannel, callbacks or delegation handling. |
+
+#### NFSv4.1 CREATE_SESSION fields (XDR only)
 
 The internal [channel codec](../src/NfsSharp.Protocol/NfsV41CreateSessionChannels.cs) covers the adjacent forechannel and backchannel `channel_attrs4` fields shared by the request and success result in [RFC 8881 §18.36](https://www.rfc-editor.org/rfc/rfc8881#section-18.36). [Literal XDR fixtures](../tests/NfsSharp.Tests/NfsV41CreateSessionChannelsTests.cs) check the six unsigned counts per channel, the optional RDMA depth (absent and zero are different), and the position of the next field.
 
 Separate offer checks reject increased sizes or depth and changed backchannel operation or request counts. Forechannel counts may be adjusted. As a local policy, a reply cannot add a depth where none was offered. These checks do not establish that the negotiated resources are usable. No complete CREATE_SESSION exchange, RDMA transport, callback service or real v4.1 session was tested. The public version gate remains in place.
 
-### NFSv4.1 slot policy (local tests only)
+#### NFSv4.1 slot policy (local tests only)
 
 The [single-slot policy](../src/NfsSharp.Client/NfsV41SingleSlot.cs) is **not connected to the public client**. It models one forechannel slot per newly negotiated session. [Deterministic tests](../tests/NfsSharp.Tests/NfsV41SingleSlotTests.cs) use synthetic completions, not RPCs. They do not verify a server, transport, authentication mode, session creation, reconnect or exactly-once execution.
 
@@ -134,6 +161,28 @@ Slot 0 has one owner at a time. Its first sequence ID is 1; a matching successfu
 | Timeout, cancellation or disconnect after dispatch without a verified reply, or a mismatched echo | Completion is unknown. Retire the slot, reject queued calls and do not repeat the request. Check the effect of a possible mutation independently. |
 
 Dispatch is attempted at most once, even for reads. A future transport must supply a bounded cancellation token, validate replies and avoid its own retries. A new connection alone must not reset the slot. Automatic reconnect, session re-establishment, multiple slots, callbacks and backchannels remain unavailable. A named v4.1 server test covering establishment, a multi-operation COMPOUND and recovery is still required before any interoperability claim.
+
+### NFSv4.2 advanced operations
+
+All five helpers are **gated**. [`V42HelpersDoNotReachTheV40Peer`](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) checks each rejection and a subsequent valid v4.0 call. The [COPY and CLONE tests](../tests/NfsSharp.Tests/NfsProtocolTests.cs) invoke private builders, not the public helpers. There is no v4.2 session, request/response exchange or server result for any row.
+
+| Operation | Public API | Local evidence | Not verified |
+| --- | --- | --- | --- |
+| SEEK | `SeekAsync` | Gate only | Data/hole offsets, end of file and range errors. |
+| ALLOCATE | `AllocateAsync` | Gate only | Space reservation, size changes and allocation failures. |
+| DEALLOCATE | `DeallocateAsync` | Gate only | Hole contents, retained size and range errors. |
+| COPY | `CopyAsync` | Gate and argument order | State IDs, short or failed copies, destination contents and cross-server limits. |
+| CLONE | `CloneAsync` | Gate, opcode and argument layout | State IDs, alignment, file contents and cross-filesystem limits. |
+
+Other v4.2 opcode names have no dedicated client helpers. A local rejection does not establish how a server would report an unsupported operation.
+
+### Promoting an NFSv4 operation
+
+Before marking a specific operation **supported** in the minor-version matrix ([#114](https://github.com/GaTTGeng/NfsSharp/issues/114)):
+
+1. Exercise its documented public API on the advertised .NET targets. Add deterministic request and response fixtures for success, bounds, unsupported operations, status propagation and failure partway through a COMPOUND.
+2. Link a real-server test for that minor version, naming the server and version, export, transport, authentication and platform. Check visible results, including any file or metadata changes. Record server-specific failures separately.
+3. Verify the state lifecycle and recovery promised by that API, including how callers learn of uncertain completion. For session-bound calls, cover negotiation, SEQUENCE, concurrent calls, disconnect and restart behavior on a named server. Do not infer support for other operations, minor versions or authentication modes.
 
 ## Protocol References
 
