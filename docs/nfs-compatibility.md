@@ -114,6 +114,21 @@ A truncated record, malformed response envelope or interrupted in-flight exchang
 
 `NfsV4Attr` numeric constants for fileid, file counts and several times now match [RFC 7531](https://www.rfc-editor.org/rfc/rfc7531). Recompile callers that inlined older constant values.
 
+### NFSv4.1 slot policy (local tests only)
+
+The [single-slot policy](../src/NfsSharp.Client/NfsV41SingleSlot.cs) is **not connected to the public client**. It models one forechannel slot per newly negotiated session. [Deterministic tests](../tests/NfsSharp.Tests/NfsV41SingleSlotTests.cs) use synthetic completions, not RPCs. They do not verify a server, transport, authentication mode, session creation, reconnect or exactly-once execution.
+
+Slot 0 has one owner at a time. Its first sequence ID is 1; a matching successful SEQUENCE advances it modulo 2³², even if a later operation in the COMPOUND failed. See [RFC 8881 §2.10.6.1](https://www.rfc-editor.org/rfc/rfc8881#section-2.10.6.1) and [§18.46](https://www.rfc-editor.org/rfc/rfc8881#section-18.46). The local policy is deliberately conservative:
+
+| Observation | Ownership and retry boundary |
+| --- | --- |
+| Canceled before dispatch, including while queued | Nothing sent by this call. No number consumed. A new call may be submitted. |
+| Matching session, slot and sequence IDs with SEQUENCE success | Return the result, including any operation failure. A reported disconnect after that reply retires the slot without losing the result. |
+| SEQUENCE error, including BADSESSION, BADSLOT or SEQ_MISORDERED | Surface the status and retire the slot. Do not guess a replacement sequence number. |
+| Timeout, cancellation or disconnect after dispatch without a verified reply, or a mismatched echo | Completion is unknown. Retire the slot, reject queued calls and do not repeat the request. Check the effect of a possible mutation independently. |
+
+Dispatch is attempted at most once, even for reads. A future transport must supply a bounded cancellation token, validate replies and avoid its own retries. A new connection alone must not reset the slot. Automatic reconnect, session re-establishment, multiple slots, callbacks and backchannels remain unavailable. A named v4.1 server test covering establishment, a multi-operation COMPOUND and recovery is still required before any interoperability claim.
+
 ## Protocol References
 
 - [RFC 4506: External Data Representation Standard](https://www.rfc-editor.org/rfc/rfc4506)
