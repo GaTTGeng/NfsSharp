@@ -1,6 +1,6 @@
 # NFS Compatibility
 
-NfsSharp provides managed NFS protocol and client APIs for .NET. NFSv3 over TCP is the primary target. NFSv4.0 remains experimental. In this source tree, NFSv4.1 and NFSv4.2 sessions are disabled.
+NfsSharp provides managed NFS protocol and client APIs for .NET. NFSv3 over TCP is the primary target. NFSv4.0 remains experimental. The public client rejects NFSv4.1 and NFSv4.2.
 
 The NFSv3 evidence, including Linux MIT Kerberos coverage, describes the 1.4.0 release. The NFSv4 limits below apply to the current source tree.
 
@@ -71,15 +71,15 @@ An implemented method without real-server verification remains partial or experi
 
 ## NFSv4 Boundary
 
-The high-level `NfsClient` remains NFSv3-only. The following evidence is for the **experimental** direct `NfsV4Client` in the source tree, not the published 1.4.0 package. No v4.0 result establishes v4.1 session or v4.2 interoperability.
+The high-level `NfsClient` remains NFSv3-only. The following evidence covers the **experimental** direct `NfsV4Client` and explicitly identified internal fixtures in the source tree, not the published 1.4.0 package. No v4.0 result establishes v4.1 session or v4.2 interoperability.
 
 | Minor version | Public behavior | Evidence and tracking |
 | --- | --- | --- |
 | [4.0](#nfsv40-client-coverage) | **Experimental**; the listed helpers are **partial**. | [Scripted peer](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) and [NFS-Ganesha 4.3 and 6.5 MEM](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs), TCP/AUTH_SYS. [Timestamps #93](https://github.com/GaTTGeng/NfsSharp/issues/93), [operation baseline #111](https://github.com/GaTTGeng/NfsSharp/issues/111). |
-| [4.1](#nfsv41-session-operations) | **Gated**; no session or session-bound operations. | Local rejection, channel fields and synthetic slot outcomes only. [Session setup #92](https://github.com/GaTTGeng/NfsSharp/issues/92), [recovery #112](https://github.com/GaTTGeng/NfsSharp/issues/112). |
+| [4.1](#nfsv41-session-operations) | **Gated**; no public session operations. | Internal metadata batch on NFS-Ganesha 4.3 MEM (TCP/AUTH_SYS). [Session setup #92](https://github.com/GaTTGeng/NfsSharp/issues/92), [recovery #112](https://github.com/GaTTGeng/NfsSharp/issues/112). |
 | [4.2](#nfsv42-advanced-operations) | **Gated**; none of the five advanced helpers can run. | Local rejection and two private argument fixtures only. [Per-operation validation #113](https://github.com/GaTTGeng/NfsSharp/issues/113). |
 
-**Implemented** means code exists, not that it can be called or is supported. Neither gated version has evidence of interoperability with any server, transport or authentication mode. In particular, the NFSv3 Kerberos tests do not apply to any minor version of NFSv4.
+**Implemented** means code exists, not that it can be called or is supported. Internal results do not remove a public gate. The NFSv3 Kerberos tests do not apply to any minor version of NFSv4.
 
 **Session gate.** Only minor version 0 is accepted. `ConnectAsync` rejects other minor versions before name resolution, port discovery or connection. On a v4.0 connection, `CompoundAsync` rejects a nonzero request minor version or any declared operation outside the [v4.0 request range](https://www.rfc-editor.org/rfc/rfc7530#section-15.2.4) (3–39) before sending any part of the call. It neither downgrades a request nor validates arbitrary raw argument bytes for the caller.
 
@@ -133,19 +133,23 @@ The client sends one COMPOUND at a time and does not apply NFSv3 retries. A trun
 
 There is no public session API. The [protocol model](../src/NfsSharp.Protocol/NfsV4Types.cs) exposes `NfsV4SessionInfo` and opcode names, not a live session. The [gate tests](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) cover connection attempts with minor versions 1 and 2, conflicting raw request versions, and every declared opcode from 40 through 71 on a v4.0 connection. These are local errors, not server replies.
 
-| Operation | Evidence behind the gate | Missing behavior |
+The [internal metadata batch](../src/NfsSharp.Client/NfsV41MetadataSession.cs) uses a dedicated, already connected stream, not `NfsV4Client`. [Scripted RPC fixtures](../tests/NfsSharp.Tests/NfsV41MetadataSessionTests.cs) check the complete COMPOUND bodies, operation order, setup and slot numbers, a missing name, refusal and cleanup errors. The [opt-in server test](../tests/NfsSharp.Tests/NfsV41IntegrationTests.cs) ran on **NFS-Ganesha 4.3**, Linux/.NET 9, minor version 1 only, read-only MEM export, loopback TCP 20491, AUTH_SYS UID/GID 65534. See [fixture instructions](../tests/integration/README.md#internal-nfsv41-metadata-fixture).
+
+| Operation | Internal evidence on that server | Limits |
 | --- | --- | --- |
-| EXCHANGE_ID | Raw opcode rejection only | No client identity exchange. |
-| CREATE_SESSION | [Channel field fixtures](#nfsv41-create_session-fields-xdr-only) | No full request, response or negotiated session ID. |
-| SEQUENCE | [Synthetic slot tests](#nfsv41-slot-policy-local-tests-only) | No SEQUENCE on the wire or multi-operation session COMPOUND. |
-| BIND_CONN_TO_SESSION, DESTROY_SESSION, DESTROY_CLIENTID, RECLAIM_COMPLETE | Raw opcode rejection only | No binding, teardown, reconnect or recovery after restart. |
-| Other v4.1 operations, including BACKCHANNEL_CTL | Raw opcode rejection only | No usable backchannel, callbacks or delegation handling. |
+| EXCHANGE_ID | Fresh client ID, SP4_NONE, non-pNFS | No persistent owner, trunking or migration. |
+| CREATE_SESSION | Server-supplied setup sequence, 16-byte session ID and [channel fields](#nfsv41-create_session-fields-xdr-only) | One forechannel connection, no RDMA or backchannel binding. |
+| SEQUENCE, PUTROOTFH, LOOKUP, GETATTR | Slot 0, sequence IDs 1–3. Two `/export` directory results with LOOKUP NOENT for `/absent` between them. | Only the file type of a root child. No OPEN, data I/O, locks or recallable state. |
+| DESTROY_SESSION, DESTROY_CLIENTID | Separate successful calls in that order | No retry. Failed cleanup can leave state until expiry. |
+| BIND_CONN_TO_SESSION, RECLAIM_COMPLETE, BACKCHANNEL_CTL and other session features | Public rejection only | No reconnect, restart recovery, callbacks or delegation handling. |
+
+This internal path accepts at most 32 names and has a 15-second batch deadline. After validated setup it attempts cleanup with a separate three-second deadline. It does not tear down an unverified identity. In the absence of a backchannel, Ganesha reported `SEQ4_STATUS_CB_PATH_DOWN`; these metadata operations need no callbacks. Other SEQUENCE status flags stop the batch. This is not evidence for public v4.1 use or for v4.2.
 
 #### NFSv4.1 CREATE_SESSION fields (XDR only)
 
 The internal [channel codec](../src/NfsSharp.Protocol/NfsV41CreateSessionChannels.cs) covers the adjacent forechannel and backchannel `channel_attrs4` fields shared by the request and success result in [RFC 8881 §18.36](https://www.rfc-editor.org/rfc/rfc8881#section-18.36). [Literal XDR fixtures](../tests/NfsSharp.Tests/NfsV41CreateSessionChannelsTests.cs) check the six unsigned counts per channel, the optional RDMA depth (absent and zero are different), and the position of the next field.
 
-Separate offer checks reject increased sizes or depth and changed backchannel operation or request counts. Forechannel counts may be adjusted. As a local policy, a reply cannot add a depth where none was offered. These checks do not establish that the negotiated resources are usable. No complete CREATE_SESSION exchange, RDMA transport, callback service or real v4.1 session was tested. The public version gate remains in place.
+Separate offer checks reject increased sizes or depth and changed backchannel operation or request counts. Forechannel counts may be adjusted. As a local policy, a reply cannot add a depth where none was offered. The metadata batch additionally requires room for four operations, one slot and at least 1 KiB per message. The field fixtures alone do not establish interoperability.
 
 #### NFSv4.1 slot policy (local tests only)
 
@@ -160,7 +164,7 @@ Slot 0 has one owner at a time. Its first sequence ID is 1; a matching successfu
 | SEQUENCE error, including BADSESSION, BADSLOT or SEQ_MISORDERED | Surface the status and retire the slot. Do not guess a replacement sequence number. |
 | Timeout, cancellation or disconnect after dispatch without a verified reply, or a mismatched echo | Completion is unknown. Retire the slot, reject queued calls and do not repeat the request. Check the effect of a possible mutation independently. |
 
-Dispatch is attempted at most once, even for reads. A future transport must supply a bounded cancellation token, validate replies and avoid its own retries. A new connection alone must not reset the slot. Automatic reconnect, session re-establishment, multiple slots, callbacks and backchannels remain unavailable. A named v4.1 server test covering establishment, a multi-operation COMPOUND and recovery is still required before any interoperability claim.
+Dispatch is attempted at most once, even for reads. The metadata fixture uses a bounded cancellation token and a single stream with retries disabled. A new connection alone must not reset the slot. Automatic reconnect, session re-establishment, multiple slots, callbacks and backchannels remain unavailable. The server fixture covers establishment and a multi-operation COMPOUND, not recovery.
 
 ### NFSv4.2 advanced operations
 
