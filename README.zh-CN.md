@@ -8,18 +8,18 @@
 
 NfsSharp 是一个面向 .NET 的托管 NFS 客户端 SDK。它提供异步 API，可用于发现导出目录、挂载导出、浏览目录、读写文件、管理链接和属性，以及查询文件系统能力，无需调用本机 NFS 命令行工具。
 
-高层 `NfsClient` 当前支持基于 TCP 的 NFSv3。当前源码中的 `NfsV4Client` 仅提供实验性的 NFSv4.0 COMPOUND 操作。指定 NFSv4.1 或 NFSv4.2 时，客户端会在连接前报错，不会自动降级到 v4.0。
+高层 `NfsClient` 当前支持基于 TCP 的 NFSv3。`NfsV4Client` 仅提供实验性的 NFSv4.0 COMPOUND 操作。指定 NFSv4.1 或 NFSv4.2 时，客户端会在连接前报错，不会自动降级到 v4.0。
 
 ## NuGet 包
 
 | 包 | 用途 |
 | --- | --- |
-| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | 高层 NFSv3 客户端，以及实验性的直接 NFSv4 COMPOUND API。 |
+| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | 高层 NFSv3 客户端，以及实验性的直接 NFSv4.0 COMPOUND API。 |
 | [`NfsSharp.Protocol`](https://www.nuget.org/packages/NfsSharp.Protocol) | XDR 基础类型、NFSv3/NFSv4 模型、状态码和 RPCSEC_GSS 抽象。 |
 
 大多数应用只需要安装 `NfsSharp.Client`，它会传递引用 `NfsSharp.Protocol`。
 
-1.4.0 版本为 NFSv3 增加了实验性的 Linux MIT Kerberos 支持，并通过 NFS-Ganesha 和 Linux 内核 NFS 进行了互操作验证。验证范围和版本详情请参阅[兼容性矩阵](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md)和[更新日志](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/CHANGELOG.md)。
+1.5.0 修复了 NFSv4.0 客户端注册、文件创建、有状态写入和目录分页问题。如果应用内联了 `NfsV4Attr` 中的文件 ID、文件计数或时间戳常量，请重新编译。验证范围和版本详情请参阅[兼容性矩阵](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md)和[更新日志](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/CHANGELOG.md)。
 
 ## 环境要求
 

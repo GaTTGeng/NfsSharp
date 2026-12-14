@@ -2,7 +2,7 @@
 
 NfsSharp provides managed NFS protocol and client APIs for .NET. NFSv3 over TCP is the primary target. NFSv4.0 remains experimental. The public client rejects NFSv4.1 and NFSv4.2.
 
-The NFSv3 evidence, including Linux MIT Kerberos coverage, describes the 1.4.0 release. The NFSv4 limits below apply to the current source tree.
+This matrix describes version 1.5.0. The NFSv3 and Linux MIT Kerberos compatibility scope is unchanged from 1.4.0.
 
 See the [roadmap](roadmap.md) for delivery order and the [GitHub milestones](https://github.com/GaTTGeng/NfsSharp/milestones) for live progress.
 
@@ -71,7 +71,7 @@ An implemented method without real-server verification remains partial or experi
 
 ## NFSv4 Boundary
 
-The high-level `NfsClient` remains NFSv3-only. The following evidence covers the **experimental** direct `NfsV4Client` and explicitly identified internal fixtures in the source tree, not the published 1.4.0 package. No v4.0 result establishes v4.1 session or v4.2 interoperability.
+The high-level `NfsClient` remains NFSv3-only. The following evidence covers the **experimental** direct `NfsV4Client` and the internal fixtures identified below. No v4.0 result establishes v4.1 session or v4.2 interoperability.
 
 | Minor version | Public behavior | Evidence and tracking |
 | --- | --- | --- |
