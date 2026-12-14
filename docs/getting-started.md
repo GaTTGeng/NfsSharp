@@ -4,6 +4,8 @@ NfsSharp provides managed .NET APIs for NFSv3 export discovery, mounting, direct
 
 ## Install
 
+Both packages target `net10.0`. If your project still targets .NET 8 or 9, add `--version 1.5.0` to the install command until you can retarget it to .NET 10.
+
 ```powershell
 dotnet add package NfsSharp.Client
 ```

@@ -2,7 +2,7 @@
 
 NfsSharp provides managed NFS protocol and client APIs for .NET. NFSv3 over TCP is the primary target. NFSv4.0 remains experimental. The public client rejects NFSv4.1 and NFSv4.2.
 
-This matrix describes version 1.5.0. The NFSv3 and Linux MIT Kerberos compatibility scope is unchanged from 1.4.0.
+This matrix describes version 1.5.0. The .NET 9 runs below are historical evidence. The current source tree builds and tests only on `net10.0`. The NFSv3 and Linux MIT Kerberos compatibility scope is unchanged from 1.4.0.
 
 See the [roadmap](roadmap.md) for delivery order and the [GitHub milestones](https://github.com/GaTTGeng/NfsSharp/milestones) for live progress.
 

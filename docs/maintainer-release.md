@@ -22,6 +22,8 @@ No `NUGET_API_KEY` repository secret is required.
 
 ## Release a version
 
+Use the .NET 10 SDK. Removing the .NET 8 and 9 targets is a breaking change. Before publishing, check that each package contains its assembly under `lib/net10.0/` and declares only the `net10.0` dependency group.
+
 Review commits since the previous release tag and prepare a focused release PR that:
 
 - updates `src/Directory.Build.props` to the intended package version;

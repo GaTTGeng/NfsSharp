@@ -223,7 +223,7 @@ public sealed class RpcSecGssContext
 // ReSharper restore UnusedAutoPropertyAccessor.Global
 
 /// <summary>
-/// NegotiateAuthentication-based GSS mechanism for .NET 8+.
+/// NegotiateAuthentication-based GSS mechanism.
 /// Uses System.Net.Security.NegotiateAuthentication for Kerberos/NTLM token exchange.
 /// Experimental: .NET NegotiateAuthentication does not expose GSS_GetMIC/GSS_VerifyMIC,
 /// so MIC and wrap/unwrap operations fail closed until a real GSS integrity API is wired.

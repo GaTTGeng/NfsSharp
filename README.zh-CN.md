@@ -23,7 +23,7 @@ NfsSharp 是一个面向 .NET 的托管 NFS 客户端 SDK。它提供异步 API�
 
 ## 环境要求
 
-- .NET 8、.NET 9 或 .NET 10。
+- 两个包均仅面向 .NET 10（`net10.0`）。仍以 .NET 8 或 9 为目标的应用可继续使用 1.5.0，迁移到 .NET 10 后再升级。
 - 可通过 TCP 访问的 NFSv3 服务端。
 - 能访问 portmapper/rpcbind、mountd 和 NFS 服务。
 - 服务端允许配置的 AUTH_SYS 用户身份访问。

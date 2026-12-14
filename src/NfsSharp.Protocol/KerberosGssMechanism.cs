@@ -9,7 +9,6 @@ public sealed class KerberosGssMechanism : IRpcSecGssMechanism, IRpcSecGssQopMec
 {
     private static readonly byte[] KerberosOidBytes = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02];
     private static readonly byte[] PrincipalNameOidBytes = [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x12, 0x01, 0x02, 0x02, 0x01];
-    // System.Threading.Lock is unavailable on net8.0.
     // ReSharper disable once ChangeFieldTypeToSystemThreadingLock
     private readonly object _sync = new();
     private readonly IntPtr _mechanismOid;

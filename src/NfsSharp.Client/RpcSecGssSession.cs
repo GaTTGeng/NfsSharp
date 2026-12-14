@@ -10,7 +10,6 @@ internal sealed class RpcSecGssSession
     private readonly NfsClientOptions _options;
     private readonly ILogger? _logger;
     internal SemaphoreSlim MechanismLock { get; } = new(1, 1);
-    // System.Threading.Lock is unavailable on net8.0.
     // ReSharper disable once ChangeFieldTypeToSystemThreadingLock
     private readonly object _stateLock = new();
     private RpcSecGssContext? _context;
