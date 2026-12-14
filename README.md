@@ -9,18 +9,18 @@
 
 NfsSharp is a managed NFS client SDK for .NET. It provides asynchronous APIs for discovering exports, mounting an export, browsing directories, reading and writing files, managing links and attributes, and querying file-system capabilities without invoking native NFS command-line tools.
 
-The high-level `NfsClient` facade currently supports NFSv3 over TCP. In this source tree, `NfsV4Client` provides experimental NFSv4.0 COMPOUND operations only. It rejects NFSv4.1 and NFSv4.2 before connecting, without falling back to v4.0.
+The high-level `NfsClient` facade currently supports NFSv3 over TCP. The direct `NfsV4Client` provides experimental NFSv4.0 COMPOUND operations only. It rejects NFSv4.1 and NFSv4.2 before connecting, without falling back to v4.0.
 
 ## Packages
 
 | Package | Purpose |
 | --- | --- |
-| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | High-level NFSv3 client plus experimental direct NFSv4 COMPOUND APIs. |
+| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | High-level NFSv3 client plus experimental direct NFSv4.0 COMPOUND APIs. |
 | [`NfsSharp.Protocol`](https://www.nuget.org/packages/NfsSharp.Protocol) | XDR primitives, NFSv3/NFSv4 models, status codes, and RPCSEC_GSS abstractions. |
 
 Most applications should install `NfsSharp.Client`; it brings in `NfsSharp.Protocol` transitively.
 
-Version 1.4.0 adds experimental Linux MIT Kerberos support for NFSv3, with interoperability coverage against NFS-Ganesha and Linux kernel NFS. See the [compatibility matrix](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md) and [changelog](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/CHANGELOG.md) for the verified scope and release details.
+Version 1.5.0 fixes NFSv4.0 client registration, file creation, stateful writes and directory pagination. Recompile applications that inlined `NfsV4Attr` constants for file IDs, file counts or timestamps. See the [compatibility matrix](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md) and [changelog](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/CHANGELOG.md) for the verified scope and release details.
 
 ## Requirements
 

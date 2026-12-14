@@ -6,13 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-14
+
+### Added
+
+- Documented [NFSv4 evidence by minor version](docs/nfs-compatibility.md#nfsv4-boundary). The experimental v4.0 client was tested against NFS-Ganesha 4.3 and 6.5 MEM over TCP with AUTH_SYS. The read-only v4.1 metadata test on Ganesha 4.3 uses an internal client and does not enable public sessions.
+
 ### Changed
 
-- The experimental `NfsV4Client` now rejects v4.1 and v4.2 before connecting. Raw COMPOUND requests must declare minor version 0 and only v4.0 request opcodes. See the [minor-version matrix](docs/nfs-compatibility.md#nfsv4-boundary) for the exact gate and v4.0 test coverage.
+- The experimental `NfsV4Client` now rejects v4.1 and v4.2 before connecting. Raw COMPOUND requests must declare minor version 0 and only v4.0 request opcodes. There is no fallback to v4.0.
 
 ### Fixed
 
-- Corrected v4.0 client registration, COMPOUND framing and error handling, regular-file creation, stateful write cleanup and directory continuation. Recompile callers that inlined older `NfsV4Attr` constants for file IDs, file counts or timestamps.
+- Corrected v4.0 client registration, COMPOUND framing and error handling, regular-file creation, stateful write cleanup and directory continuation.
+- Fixed v4.0 timestamp decoding and corrected `NfsV4Attr` values. Recompile callers that inlined older `NfsV4Attr` constants for file IDs, file counts or timestamps.
 
 ## [1.4.0] - 2026-11-27
 

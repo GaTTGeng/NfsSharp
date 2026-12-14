@@ -4,7 +4,7 @@ NfsSharp is split into small packages so applications can depend on the layer th
 
 | Package | Main area |
 | --- | --- |
-| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | High-level NFSv3 facade, direct NFSv3 client APIs, and experimental direct NFSv4 COMPOUND APIs. |
+| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | High-level NFSv3 facade, direct NFSv3 client APIs, and experimental direct NFSv4.0 COMPOUND APIs. |
 | [`NfsSharp.Protocol`](https://www.nuget.org/packages/NfsSharp.Protocol) | XDR primitives, ONC RPC helpers, NFSv3/NFSv4 models, status codes, and RPCSEC_GSS abstractions. |
 
 The recommended entry point for applications is `NfsSharp.Client.NfsClient`, configured with `NfsClientBuilder`. Use `NfsV3Client` when you need direct mounted-client operations such as explicit handles, offset-based reads and writes, COMMIT, FSSTAT, FSINFO, PATHCONF, ACCESS, guarded `SETATTR`, or write/commit verifier inspection.
@@ -21,7 +21,7 @@ The recommended entry point for applications is `NfsSharp.Client.NfsClient`, con
 | `NfsV4Client` | Experimental direct NFSv4.0 COMPOUND client. NFSv4.1 and NFSv4.2 sessions are disabled. |
 
 NFSv3 over TCP is the primary supported protocol. The NFSv4 surface is experimental and does not yet carry the same compatibility and integration guarantees.
-The experimental `NfsV4Client` currently sends AUTH_SYS only. In this source tree, `ConnectAsync` rejects RPCSEC_GSS options or a nonzero minor version before network access. `CompoundAsync` requires `NfsV4CompoundRequest.MinorVersion` to be `0` (the default); it no longer ignores a conflicting value. These local rejections throw `NfsException` without a server status. The [minor-version matrix](nfs-compatibility.md#nfsv4-boundary) lists verified v4.0 operations and their limits.
+The experimental `NfsV4Client` currently sends AUTH_SYS only. `ConnectAsync` rejects RPCSEC_GSS options or a nonzero minor version before network access. `CompoundAsync` requires `NfsV4CompoundRequest.MinorVersion` to be `0` (the default); it no longer ignores a conflicting value. These local rejections throw `NfsException` without a server status. The [minor-version matrix](nfs-compatibility.md#nfsv4-boundary) lists verified v4.0 operations and their limits.
 
 `NfsV4SessionInfo` is a protocol model only. No public client creates a v4.1 session. On a v4.0 connection, `CompoundAsync` rejects declared opcodes outside 3–39. The [five v4.2 helpers](nfs-compatibility.md#nfsv42-advanced-operations) also throw `NfsException` locally, without sending an RPC.
 
