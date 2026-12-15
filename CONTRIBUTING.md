@@ -4,7 +4,7 @@ Thank you for contributing to NfsSharp.
 
 ## Development Setup
 
-Install the .NET 8, .NET 9, and .NET 10 SDKs, then run:
+Install a stable .NET 10 SDK. The repository’s `global.json` selects the latest installed 10.0 feature band. Both packages and the test project target `net10.0`. Run:
 
 ```powershell
 dotnet restore NfsSharp.sln

@@ -116,7 +116,7 @@ Each minor-version issue must name supported operations, server(s), auth mode, r
 
 **Scope:** API review and versioning, XML documentation, runnable examples, structured and redacted diagnostics, nullable and analyzer hygiene, package/readme validation, release notes, support policy, and upgrade guidance.
 
-**Release gate:** public changes have API documentation, a minimal example where useful, a compatibility-matrix update, package validation for net8.0/net9.0/net10.0, and no accidental experimental-to-supported promotion.
+**Release gate:** public changes have API documentation, a minimal example where useful, a compatibility-matrix update, package validation for `net10.0`, and no accidental experimental-to-supported promotion.
 
 ### M7 — Compatibility Expansion Research
 

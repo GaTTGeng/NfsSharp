@@ -32,7 +32,7 @@ body:
     attributes:
       label: .NET version
       description: Which target framework and SDK version are you using?
-      placeholder: "net8.0 with SDK 8.0.4xx"
+      placeholder: "net10.0 with SDK 10.0.4xx"
     validations:
       required: true
 

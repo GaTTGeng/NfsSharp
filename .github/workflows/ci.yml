@@ -27,10 +27,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: |
-            8.0.x
-            9.0.x
-            10.0.x
+          dotnet-version: 10.0.x
 
       - name: Show .NET info
         run: dotnet --info
@@ -62,6 +59,22 @@ jobs:
           -p:RepositoryBranch=${{ github.ref_name }}
           -p:RepositoryCommit=${{ github.sha }}
 
+      - name: Verify .NET 10 package targets
+        shell: python
+        run: |
+          from pathlib import Path
+          from xml.etree import ElementTree
+          from zipfile import ZipFile
+
+          for name in ("NfsSharp.Client", "NfsSharp.Protocol"):
+              package, = Path("artifacts/packages").glob(f"{name}.*.nupkg")
+              with ZipFile(package) as archive:
+                  libraries = {path for path in archive.namelist() if path.startswith("lib/") and path.endswith(".dll")}
+                  spec = ElementTree.fromstring(archive.read(f"{name}.nuspec"))
+                  targets = {g.get("targetFramework") for g in spec.findall(".//{*}dependencies/{*}group")}
+                  if libraries != {f"lib/net10.0/{name}.dll"} or targets != {"net10.0"}:
+                      raise SystemExit(f"{package}: unexpected libraries {libraries} or dependency groups {targets}")
+
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v7
@@ -86,10 +99,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: |
-            8.0.x
-            9.0.x
-            10.0.x
+          dotnet-version: 10.0.x
       - name: Build integration tests
         run: dotnet build tests/NfsSharp.Tests/NfsSharp.Tests.csproj --configuration Release
       - name: Run Kerberos integration tests
@@ -115,10 +125,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: |
-            8.0.x
-            9.0.x
-            10.0.x
+          dotnet-version: 10.0.x
 
       - name: Start Linux kernel NFSv3 Kerberos server
         run: sudo bash tests/integration/kernel-nfs-kerberos/setup.sh
@@ -192,10 +199,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: |
-            8.0.x
-            9.0.x
-            10.0.x
+          dotnet-version: 10.0.x
 
       - name: Start NFSv3 test server
         run: docker compose -f compose.integration.yml up --build --detach --wait --wait-timeout 90
@@ -263,10 +267,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: |
-            8.0.x
-            9.0.x
-            10.0.x
+          dotnet-version: 10.0.x
 
       - name: Start Linux kernel NFSv3 server
         run: sudo bash tests/integration/kernel-nfs/setup.sh

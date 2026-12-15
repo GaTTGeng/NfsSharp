@@ -24,7 +24,7 @@ Version 1.5.0 fixes NFSv4.0 client registration, file creation, stateful writes 
 
 ## Requirements
 
-- .NET 8, .NET 9, or .NET 10.
+- .NET 10 (`net10.0`) for both packages. If your application still targets .NET 8 or 9, use version 1.5.0 until you can retarget it.
 - An NFSv3 server reachable over TCP.
 - Access to portmapper/rpcbind, mountd, and the NFS service.
 - Server permissions matching the configured AUTH_SYS identity.

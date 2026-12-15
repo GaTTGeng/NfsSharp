@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Breaking changes
+
+- `NfsSharp.Client` and `NfsSharp.Protocol` now target only `net10.0`. Retarget applications to .NET 10 before upgrading. Applications on .NET 8 or 9 can continue using the published 1.5.0 packages.
+
 ## [1.5.0] - 2026-12-14
 
 ### Added

@@ -15,7 +15,7 @@ The AUTH_SYS fixtures do not configure Kerberos. Two separate disposable MIT Ker
 
 These separate, opt-in scenarios use only a disposable Ganesha MEM export. **Do not run against a real export**: the tests create, write, rename and remove their own temporary objects. Use a dedicated host with loopback TCP 2049 free. Do not run the NFSv3 fixture at the same time.
 
-From the repository root on Linux, with Docker and the repository SDKs:
+From the repository root on Linux, with Docker and the .NET 10 SDK:
 
 ```bash
 (
@@ -43,7 +43,7 @@ The second scenario uses a 1,024-byte READDIR limit and enough names to require 
 
 This is **not** a public client connection test. The opt-in test uses a separate, read-only Ganesha 4.3 MEM export and an existing RPC stream on loopback TCP 20491. Reserve that port on a dedicated Linux host. Never point the test at an existing export. The v4.0 fixture is not interchangeable.
 
-From the repository root with Docker and the repository SDKs:
+From the repository root with Docker and the .NET 10 SDK:
 
 ```bash
 (
@@ -69,7 +69,7 @@ Only minor version 1 is enabled. AUTH_SYS uses UID/GID 65534 on an unprivileged 
 
 ### NFS-Ganesha Kerberos fixture
 
-On a Linux host with Docker and the repository's .NET SDKs, build the tests and run:
+On a Linux host with Docker and the .NET 10 SDK, build the tests and run:
 
 ```bash
 dotnet build tests/NfsSharp.Tests/NfsSharp.Tests.csproj --configuration Release

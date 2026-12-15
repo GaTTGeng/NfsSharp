@@ -155,7 +155,6 @@ internal sealed class RpcConnection : IAsyncDisposable
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
     private readonly TimeSpan _recordCompletionTimeout;
-    // Keep object for the net8.0 target, where System.Threading.Lock is unavailable.
     // ReSharper disable once ChangeFieldTypeToSystemThreadingLock
     private readonly object _receiveSync = new();
     private Task? _receiveLoop;
