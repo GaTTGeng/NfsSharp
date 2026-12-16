@@ -30,3 +30,34 @@ NfsSharp's experimental direct NFSv4.2 profile targets .NET 10 over TCP with AUT
 | Attributes and labeled NFS | CLONE_BLKSIZE, SPACE_FREED, CHANGE_ATTR_TYPE and SEC_LABEL need separate evidence, including explicit attribute absence when applicable. Labeled NFS additionally needs a compatible policy enforced by participating systems. |
 
 No later NFSv4 extension is implied by this matrix. See the [compatibility matrix](nfs-compatibility.md) for the public client contract.
+
+## Private candidate evidence
+
+The following runs tested private candidate code. They do not make these features
+public, change the experimental label, or replace the checks required to merge a pull
+request. A passing test that expects a refusal is evidence of that refusal, not of
+support for the refused feature.
+
+| Candidate | Verified outcome | Still unverified |
+| --- | --- | --- |
+| Kerberos | The [candidate CI](https://github.com/GaTTGeng/NfsSharp/actions/runs/49770076780) and [repeat Linux fixture](https://github.com/GaTTGeng/NfsSharp/actions/runs/49773339308/job/153337433283) ran three scenarios: `krb5` and `krb5i` writes, COMMIT and exact readback, plus AUTH_SYS refusal on the Kerberos export. [#190](https://github.com/GaTTGeng/NfsSharp/pull/190) | Public NFSv4 Kerberos configuration, `krb5p` real-server interoperability, negotiation across export policies, or RPCSEC_GSSv3. |
+| Byte-range locking and file size | Both [Linux](https://github.com/GaTTGeng/NfsSharp/actions/runs/49773339308/job/153337433357) and [Ganesha VFS](https://github.com/GaTTGeng/NfsSharp/actions/runs/49773339308/job/153337432840) passed all nine baseline scenarios. Private cases exercised competing lock denial, release and reacquisition by another client, and SETATTR only for file size with truncation and zero-filled extension readback. [#193](https://github.com/GaTTGeng/NfsSharp/pull/193) · [#196](https://github.com/GaTTGeng/NfsSharp/pull/196) | General SETATTR, production lock recovery or server-restart reclaim. |
+| Optional attributes | The same baseline checked presence and omission on Linux, and explicitly required the observed `NFS4ERR_INVAL` for the optional request on packaged Ganesha VFS. Neither live scenario requests a security label. [#191](https://github.com/GaTTGeng/NfsSharp/pull/191) | Ganesha support for that optional request, a real labeled NFS policy, or client/server MAC enforcement. |
+| Same-connection callbacks and asynchronous COPY | The [Linux job](https://github.com/GaTTGeng/NfsSharp/actions/runs/49773339308/job/153337433357) passed private backchannel negotiation and metadata. The real asynchronous COPY scenario reached callback correlation checking but did **not** verify completion or persisted readback. [#192](https://github.com/GaTTGeng/NfsSharp/pull/192) · [#195](https://github.com/GaTTGeng/NfsSharp/pull/195) | An accepted terminal callback and exact destination/source readback. Scripted offload control and callback handling do not close this gap. |
+| Linux pNFS Flex Files read | One [forced hosted scenario](https://github.com/GaTTGeng/NfsSharp/actions/runs/49773339308/job/153337433105) negotiated an NFSv4.2 metadata session, obtained a Flex Files READ layout and its device information, read the fixed seed bytes and EOF through the independently checked loopback NFSv3 data channel, then voluntarily returned the exact layout and closed the file. Test result: one executed, one passed, zero skipped. [#203](https://github.com/GaTTGeng/NfsSharp/pull/203) | Live recall, write layouts, general data-server discovery, multiple data servers, Ganesha pNFS, and real `LAYOUTERROR`/`LAYOUTSTATS` reporting or remediation. |
+
+The [Flex Files fixture](../tests/NfsSharp.Tests/NfsV42LinuxFlexReadTests.cs) uses one
+preapproved read-only file, a fixed local endpoint, and fixed local AUTH_SYS identities.
+It does not resolve an address or choose an identity supplied by the server. In
+particular, the voluntary return is not evidence of a server-issued recall.
+
+The [consolidated run](https://github.com/GaTTGeng/NfsSharp/actions/runs/49773339308)
+also reconfirmed [native Linux XFS CLONE](https://github.com/GaTTGeng/NfsSharp/actions/runs/49773339308/job/153337433195);
+the overall run did not pass because of asynchronous COPY. The
+[published protocol specification](https://www.rfc-editor.org/rfc/rfc7862.html#section-13)
+distinguishes feature-dependent requirements. Remaining evidence for broader profiles
+includes positive real-server `WRITE_SAME` and `IO_ADVISE`, interoperable
+`READ_PLUS` on the affected Ganesha fixture, secure inter-server COPY with
+[RPCSEC_GSSv3](https://www.rfc-editor.org/rfc/rfc7861.html#section-2),
+session/client-state recovery, and labeled NFS with an enforced policy. Wire tests
+and refusal cases are not substitutes for those results.
