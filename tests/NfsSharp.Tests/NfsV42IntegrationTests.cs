@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using NfsSharp.Client;
 using NfsSharp.Protocol;
+using Xunit.Abstractions;
 
 namespace NfsSharp.Tests;
 
@@ -15,7 +16,7 @@ public sealed class NfsV42IntegrationFactAttribute : FactAttribute
 }
 
 [Trait("Category", "NfsV42Integration")]
-public sealed class NfsV42IntegrationTests
+public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
 {
     private static readonly NfsClientOptions Options = new()
     {
@@ -148,24 +149,25 @@ public sealed class NfsV42IntegrationTests
             Assert.Equal(block, await client.OpenWriteCloseAsync(file, 0, data, NfsWriteStableHow.FileSync, ct));
             Assert.Equal(block, await client.OpenWriteCloseAsync(file, 2 * block, tail, NfsWriteStableHow.FileSync, ct));
             NfsV42IoAdviceHint[] hints = [NfsV42IoAdviceHint.Sequential, NfsV42IoAdviceHint.Read];
-            switch (Environment.GetEnvironmentVariable("NFSSHARP_NFSV42_BACKEND"))
+            var backend = Environment.GetEnvironmentVariable("NFSSHARP_NFSV42_BACKEND");
+            var contents = await client.ReadPlusAsync(file, 0, (uint)expected.Length, ct);
+            var decoded = new byte[expected.Length];
+            foreach (var extent in contents.Extents.OfType<NfsV42ReadData>())
+                extent.Bytes.AsSpan().CopyTo(decoded.AsSpan(checked((int)extent.Offset)));
+            Assert.Equal(expected, decoded);
+            Assert.True(contents.EndOfFile);
+            Assert.True((await client.ReadPlusAsync(file, (ulong)expected.Length, block, ct)).EndOfFile);
+            output.WriteLine("{0}: READ_PLUS {1} data and {2} hole extents",
+                backend, contents.Extents.OfType<NfsV42ReadData>().Count(),
+                contents.Extents.OfType<NfsV42ReadHole>().Count());
+            switch (backend)
             {
                 case "linux-kernel":
-                    var contents = await client.ReadPlusAsync(file, 0, (uint)expected.Length, ct);
-                    var decoded = new byte[expected.Length];
-                    foreach (var extent in contents.Extents.OfType<NfsV42ReadData>())
-                        extent.Bytes.AsSpan().CopyTo(decoded.AsSpan(checked((int)extent.Offset)));
-                    Assert.Equal(expected, decoded);
-                    Assert.True(contents.EndOfFile);
-                    Assert.True((await client.ReadPlusAsync(file, (ulong)expected.Length, block, ct)).EndOfFile);
                     var advice = await Assert.ThrowsAsync<NfsException>(() =>
                         client.ReadWithAdviceAsync(file, 0, block, hints, ct));
                     Assert.Equal(NfsV4Status.NotSupp, advice.Status);
                     break;
                 case "ganesha-vfs":
-                    var unsupported = await Assert.ThrowsAsync<NfsException>(() =>
-                        client.ReadPlusAsync(file, 0, (uint)expected.Length, ct));
-                    Assert.Equal(NfsV4Status.NotSupp, unsupported.Status);
                     var read = await client.ReadWithAdviceAsync(file, 0, (uint)expected.Length, hints, ct);
                     Assert.Equal(expected, read.Data);
                     Assert.All(read.AcceptedHints.Masks, word => Assert.Equal(0u, word));
