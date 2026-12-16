@@ -139,6 +139,76 @@ public sealed class NfsV40ConformanceTests
     }, first ? [SetId(10017)] : [SetId(), ConfirmId(10022)]);
 
     [Theory]
+    [InlineData(1000, false)]
+    [InlineData(30000, true)]
+    [InlineData(0, true)]
+    public async Task PortDiscoveryDistinguishesCommandTimeoutFromCallerCancellation(int timeoutMs, bool cancelByCaller)
+    {
+        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(watchdog.Token);
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var options = new NfsClientOptions
+        {
+            PortmapPort = ((IPEndPoint)listener.LocalEndpoint).Port,
+            CommandTimeout = TimeSpan.FromMilliseconds(timeoutMs)
+        };
+        var requestReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        async Task ConnectAsync()
+        {
+            await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 0, options, caller.Token);
+        }
+
+        var connection = ConnectAsync();
+        await Task.WhenAll(ObservePortmapperAsync(), CheckResultAsync());
+        Assert.False(listener.Pending());
+
+        async Task ObservePortmapperAsync()
+        {
+            using var peer = await listener.AcceptTcpClientAsync(watchdog.Token);
+            var stream = peer.GetStream();
+            var request = new XdrReader(await RpcRecordStream.ReceiveAsync(stream, watchdog.Token));
+            request.UInt(); // XID
+            Assert.Equal(0u, request.UInt()); // CALL
+            Assert.Equal(2u, request.UInt()); // RPC version
+            Assert.Equal(100000u, request.UInt()); // portmapper
+            Assert.Equal(2u, request.UInt());
+            Assert.Equal(3u, request.UInt()); // GETPORT
+            Assert.Equal(1u, request.UInt()); // AUTH_SYS
+            request.SkipOpaque();
+            Assert.Equal(0u, request.UInt()); // AUTH_NONE verifier
+            Assert.Empty(request.Opaque());
+            Assert.Equal(100003u, request.UInt()); // NFS
+            Assert.Equal(4u, request.UInt());
+            Assert.Equal(6u, request.UInt()); // TCP
+            Assert.Equal(0u, request.UInt());
+            Assert.Equal(0, request.Remaining);
+            requestReceived.SetResult();
+            // No reply: the portmapper connection must close on timeout or cancellation.
+            Assert.Equal(0, await stream.ReadAsync(new byte[1], watchdog.Token));
+        }
+
+        async Task CheckResultAsync()
+        {
+            if (cancelByCaller)
+            {
+                await requestReceived.Task.WaitAsync(watchdog.Token);
+                Assert.False(connection.IsCompleted);
+                await caller.CancelAsync();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => connection);
+            }
+            else
+            {
+                var error = await Assert.ThrowsAsync<NfsException>(() => connection);
+                Assert.Contains("GETPORT timed out", error.Message);
+                Assert.IsAssignableFrom<OperationCanceledException>(error.InnerException);
+                Assert.Null(error.Status);
+            }
+        }
+    }
+
+    [Theory]
     [InlineData(1u)]
     [InlineData(2u)]
     public async Task SessionVersionsFailBeforePortDiscovery(uint minor)
