@@ -1,9 +1,9 @@
 namespace NfsSharp.Protocol;
 
-public abstract record NfsV42ReadExtent(ulong Offset, ulong Length);
-public sealed record NfsV42ReadData(ulong Start, byte[] Bytes)
+internal abstract record NfsV42ReadExtent(ulong Offset, ulong Length);
+internal sealed record NfsV42ReadData(ulong Start, byte[] Bytes)
     : NfsV42ReadExtent(Start, (ulong)Bytes.Length);
-public sealed record NfsV42ReadHole(ulong Start, ulong Size)
+internal sealed record NfsV42ReadHole(ulong Start, ulong Size)
     : NfsV42ReadExtent(Start, Size);
 
 /// <summary>
@@ -11,7 +11,7 @@ public sealed record NfsV42ReadHole(ulong Start, ulong Size)
 /// server's EOF flag; a short response is not itself EOF. Hole extents may
 /// extend outside the request. They represent zeros without allocating bytes.
 /// </summary>
-public sealed record NfsV42ReadPlusResult(bool EndOfFile, IReadOnlyList<NfsV42ReadExtent> Extents)
+internal sealed record NfsV42ReadPlusResult(bool EndOfFile, IReadOnlyList<NfsV42ReadExtent> Extents)
 {
     // A local resource bound, not an XDR limit.
     private const int MaxExtents = 4096;

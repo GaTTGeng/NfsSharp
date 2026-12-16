@@ -28,7 +28,7 @@ For a `GetAttributesAsync` result, `NfsV4Fattr.HasAttribute(NfsV4Attr.Size)` rep
 
 `NfsV4SessionInfo` is a protocol model only, not a handle for managing a live session. On a v4.0 connection, `CompoundAsync` accepts only operations with a [defined result layout](nfs-compatibility.md#nfsv40-operation-evidence), including in the final position. It returns the original status, and a failed raw SETATTR still carries its returned attributes-set bitmap in `Data`. See the [v4.2 matrix](nfs-compatibility.md#nfsv42-advanced-operations) for the experimental range helpers and remaining local gates.
 
-`ReadPlusAsync` returns a bounded sparse response with typed data and hole extents and an explicit EOF bit. A hole represents zeros without allocating bytes, and the server can return its entire extent. `ReadWithAdviceAsync` performs IO_ADVISE and READ on the same open file, returning the advice bits reported by the server. It does not substitute plain READ when IO_ADVISE is unsupported.
+READ_PLUS is internal while backend byte integrity is being verified. `ReadWithAdviceAsync` performs IO_ADVISE and READ on the same open file, returning the advice bits reported by the server. It does not substitute plain READ when IO_ADVISE is unsupported.
 
 NFSv3 transient transport retries are conservative: automatic reconnect/retry is limited to retry-safe discovery, mount negotiation, read-only NFS procedures, and `COMMIT`. Mutating procedures such as `SETATTR`, `WRITE`, `CREATE`, `REMOVE`, `RENAME`, and link creation surface the transport failure to the caller instead of being replayed automatically.
 

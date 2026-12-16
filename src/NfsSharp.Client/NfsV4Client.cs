@@ -597,7 +597,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     /// The client bounds the request to the negotiated channel. A short response is not necessarily EOF.
     /// A hole can extend beyond the requested range and represents zeros without a data allocation.
     /// </remarks>
-    public async Task<NfsV42ReadPlusResult> ReadPlusAsync(string path, ulong offset, uint count, CancellationToken ct)
+    internal async Task<NfsV42ReadPlusResult> ReadPlusAsync(string path, ulong offset, uint count, CancellationToken ct)
     {
         RequireV42("READ_PLUS");
         var requestCount = BoundV42Read(offset, count, envelopeAllowance: 256);
