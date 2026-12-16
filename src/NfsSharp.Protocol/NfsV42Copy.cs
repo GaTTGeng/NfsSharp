@@ -28,6 +28,15 @@ internal sealed record NfsV42CopyResult(NfsV4StateId? CallbackId, ulong Count,
         return new(callback, count, committed, reader.FixedBytes(8), NfsV42CopyRequirements.Decode(reader));
     }
 
+    internal void ValidateSynchronousPrefix(NfsV42CopyRange range)
+    {
+        if (CallbackId is not null || !Requirements.Synchronous || !Requirements.Consecutive)
+            throw new NfsException("The server did not guarantee a synchronous, consecutive COPY. Verify the destination before retrying.");
+        if ((range.Count != 0 && Count > range.Count) ||
+            Count > ulong.MaxValue - range.SourceOffset || Count > ulong.MaxValue - range.DestinationOffset)
+            throw new NfsException("COPY returned a count outside the requested file range.");
+    }
+
     internal void Encode(XdrWriter writer)
     {
         writer.UInt(CallbackId is null ? 0u : 1u);

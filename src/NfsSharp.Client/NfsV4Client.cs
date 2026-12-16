@@ -748,7 +748,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     /// <summary>Synchronously copy a range between existing files on one server (experimental v4.2).</summary>
     /// <remarks>
     /// The destination range is overwritten without truncating the rest of the file.
-    /// A count of zero requests all remaining source bytes. The returned count may be short.
+    /// A count of zero requests all remaining source bytes. A short count identifies a consecutive prefix.
     /// Check the destination after an ambiguous error; the client never repeats the mutation.
     /// </remarks>
     public async Task<ulong> CopyAsync(string srcPath, ulong srcOffset, string dstPath, ulong dstOffset,
@@ -772,11 +772,7 @@ public sealed class NfsV4Client : IAsyncDisposable
             }
             EnsureCompoundOk(copied, "COPY");
             var result = NfsV42CopyResult.Decode(copied.Results[^1].Data!);
-            if (result.CallbackId is not null || !result.Requirements.Synchronous)
-                throw new NfsException("The server returned asynchronous COPY for a synchronous request. Verify the destination before retrying.");
-            if ((count != 0 && result.Count > count) ||
-                result.Count > ulong.MaxValue - srcOffset || result.Count > ulong.MaxValue - dstOffset)
-                throw new NfsException("COPY returned a count outside the requested file range.");
+            result.ValidateSynchronousPrefix(range);
 
             if (result.Count != 0 && result.Committed != NfsWriteStableHow.FileSync)
             {
@@ -981,7 +977,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         });
 
     private static NfsV4Operation MakeCopyOp(NfsV42CopyRange range) =>
-        MakeOp(NfsV4Op.Copy, w => range.EncodeIntraServerCopy(w, consecutive: false));
+        MakeOp(NfsV4Op.Copy, w => range.EncodeIntraServerCopy(w, consecutive: true));
 
     private static NfsV4Operation MakeCloneOp(NfsV42CopyRange range) =>
         MakeOp(NfsV4Op.Clone, range.EncodeClone);
