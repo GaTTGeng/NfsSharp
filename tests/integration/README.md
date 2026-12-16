@@ -13,7 +13,7 @@ The AUTH_SYS fixtures do not configure Kerberos. Two separate disposable MIT Ker
 
 ## Experimental NFSv4.0 fixture
 
-These separate, opt-in scenarios use only a disposable Ganesha MEM export. **Do not run against a real export**: the tests create, write, rename and remove their own temporary objects. Use a dedicated host with loopback TCP 2049 free. Do not run the NFSv3 fixture at the same time.
+These opt-in scenarios use a disposable export. **Do not run against a real export**: the tests create, write, rename and remove their own temporary objects. Use a dedicated host with loopback TCP 2049 free. Do not run the NFSv3 fixture at the same time.
 
 From the repository root on Linux, with Docker, Python 3 and the .NET 10 SDK:
 
@@ -21,7 +21,9 @@ From the repository root on Linux, with Docker, Python 3 and the .NET 10 SDK:
 bash tests/integration/nfs-v40/run.sh
 ```
 
-The dedicated CI job runs the same script. It starts a fresh server bound to `127.0.0.1:2049`, waits for NFSv4 RPC readiness, and opts in only the `Category=NfsV40Integration` test run. Both named scenarios must be present in the fresh TRX, every result must pass and the executed count must match. A skipped, missing or empty run fails even if `dotnet test` exits successfully. Each run writes its TRX, counts, package versions and logs under `TestResults/NfsV40Integration/run-*` and removes the container on exit.
+The Ganesha CI job runs the same script. It publishes TCP 2049 on loopback, waits for NFSv4 RPC readiness, and writes TRX, counts, package versions and logs under `TestResults/NfsV40Integration/run-*`. It removes the container on exit. A separate Ubuntu 24.04 GitHub-hosted job starts Linux kernel NFS with only v4.0 over loopback TCP and AUTH_SYS, waits for its initial grace period to end, and runs the same tests on its own disposable `/export`. That setup is CI-only and does not run on a local or shared runner.
+
+Both jobs run only `Category=NfsV40Integration` and require both named scenarios in a fresh TRX. Every result must pass, and the executed count must match. A skipped, missing or empty run fails even if `dotnet test` exits successfully.
 
 The existing image pins Ganesha 4.3. The override selects minor version 0, AUTH_SYS and numeric owners. This is an operation check, not a grace-period, delegation or recovery test. The ordinary suite runs the scripted wire peer without Docker.
 
@@ -108,6 +110,7 @@ The `CI` workflow publishes real-server evidence separately from the normal buil
 | `NFSv3 integration (NFS-Ganesha)` | Starts the repository NFS-Ganesha server and runs tests marked `Category=Integration`. | `nfs-v3-integration-results` |
 | `NFSv3 integration (Linux kernel)` | Installs and configures Ubuntu's kernel NFS server, then runs the same integration tests. | `nfs-v3-kernel-integration-results` |
 | `Experimental NFSv4.0 integration (NFS-Ganesha)` | Runs the two v4.0-only TCP/AUTH_SYS scenarios against the disposable MEM export and verifies their TRX results. | `nfs-v40-integration-results` |
+| `Experimental NFSv4.0 integration (Linux kernel)` | Runs and verifies the same v4.0-only TCP/AUTH_SYS scenarios on a fresh Ubuntu 24.04 kernel server with a disposable export. | `nfs-v40-kernel-integration-results` |
 
 The NFSv3 integration artifacts include test results, server versions and configuration evidence, RPC registrations, export state, and server logs captured even when tests fail. A pull request that changes verified NFSv3 behavior should have both server jobs passing, or the PR should explain why one is not relevant.
 

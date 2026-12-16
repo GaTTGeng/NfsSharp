@@ -1,5 +1,6 @@
 using NfsSharp.Client;
 using NfsSharp.Protocol;
+using Xunit.Abstractions;
 
 namespace NfsSharp.Tests;
 
@@ -8,15 +9,15 @@ public sealed class NfsV40IntegrationFactAttribute : FactAttribute
     public NfsV40IntegrationFactAttribute()
     {
         if (Environment.GetEnvironmentVariable("NFSSHARP_RUN_NFSV40_INTEGRATION") != "1")
-            Skip = "Opt in only with the disposable NFSv4.0 Ganesha MEM fixture.";
+            Skip = "Opt in only with a disposable NFSv4.0 integration fixture.";
     }
 }
 
 [Trait("Category", "NfsV40Integration")]
-public sealed class NfsV40IntegrationTests
+public sealed class NfsV40IntegrationTests(ITestOutputHelper testOutput)
 {
     [NfsV40IntegrationFact]
-    public async Task GaneshaMem_AuthSys_ExercisesV40ThroughThePublicClient()
+    public async Task AuthSysExercisesNamespaceMetadataAndIo()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = timeout.Token;
@@ -84,7 +85,7 @@ public sealed class NfsV40IntegrationTests
     }
 
     [NfsV40IntegrationFact]
-    public async Task GaneshaMem_ContinuesByHandleAndMovesBetweenDirectories()
+    public async Task ContinuesByHandleAndMovesBetweenDirectories()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = timeout.Token;
@@ -109,7 +110,15 @@ public sealed class NfsV40IntegrationTests
                 NfsWriteStableHow.FileSync, ct));
 
             var before = await client.ReadDirAsync(dir, ct);
-            Assert.Equal(children.Append("data").Order(), before.Select(item => item.Name).Order());
+            var expected = children.Append("data").Order().ToArray();
+            var actual = before.Select(item => item.Name).Order().ToArray();
+            if (!expected.SequenceEqual(actual))
+            {
+                testOutput.WriteLine("READDIR entry order (name prefix, cookie, file ID):");
+                foreach (var entry in before)
+                    testOutput.WriteLine($"{entry.Name[..Math.Min(4, entry.Name.Length)]}: {entry.Cookie}, {entry.Attributes?.Fileid}");
+            }
+            Assert.Equal(expected, actual);
             var fileId = Assert.Single(before, item => item.Name == "data").Attributes!.Fileid;
             Assert.NotEqual(0UL, fileId);
 
@@ -138,7 +147,7 @@ public sealed class NfsV40IntegrationTests
         }
     }
 
-    // Seed and remove the exact wire component in our private MEM directory.
+    // Seed and remove the exact wire component in this run's private directory.
     // High-level mutation APIs intentionally reject backslashes in input names.
     private static async Task LiteralDirectoryAsync(NfsV4Client client, string parent, string leaf,
         NfsV4Op op, CancellationToken ct)

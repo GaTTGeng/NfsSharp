@@ -94,7 +94,7 @@ Enabling v4.1 or v4.2 requires complete [CREATE_SESSION channel negotiation](htt
 | `ConnectAsync` | Partial | SETCLIENTID and SETCLIENTID_CONFIRM with the server verifier. Both servers used explicit minor 0 and `PortmapPort = 0` (direct 2049). The peer tests GETPORT; the convenience overload forwards to minor 0 with default options. [RPCSEC_GSS is rejected locally](../tests/NfsSharp.Tests/NfsProtocolTests.cs). |
 | `CompoundAsync` | Partial | Both servers via the helpers below. The wire peer checks procedure 1, tag, count, order, the successful prefix through the first failure, and final status. Raw calls return the prefix; helpers throw `NfsException` with the failing status. This is not support for arbitrary opcode unions. |
 | `GetAttributesAsync` | Partial | Root-relative LOOKUP, mode, size, timestamps and middle-LOOKUP NOENT. The wire test uses bits 47 and 53 for access and modification times; `DateTime` truncates to 100 ns. |
-| `ReadDirAsync` | Partial | GETFH, type and fileid (bit 20), empty, single-entry and multi-page directories. A 1,024-byte limit forces continuation by handle on both servers. The peer checks the cookie, verifier, stale handle and non-progress cases. No snapshot guarantee during concurrent mutation. |
+| `ReadDirAsync` | Partial | Resolve with GETFH, then use that handle with PUTFH for every page, including page one. A 1,024-byte limit forces continuation. The peer checks the cookie, verifier, stale handle and non-progress cases. Attribute coverage is type and fileid (bit 20); no snapshot guarantee during concurrent mutation. |
 | `SecInfoAsync` | Partial | Resolves the parent and reports AUTH_SYS. Listing flavors does not negotiate them. |
 | `CreateAsync` | Partial | Directory CREATE; regular file via GUARDED OPEN and CLOSE, including EXIST. Only optional mode is accepted (regular files default to 0600). Other types and attributes are unsupported. |
 | `RenameAsync`, `RemoveAsync` | Partial | Same-directory rename, file and empty directory removal. Both servers also moved a file into a child directory with SAVEFH/RENAME, preserving file ID and content. No cross-file-system or replacement guarantee. |
@@ -110,8 +110,12 @@ On the current source tree, the raw `CompoundAsync` client accepts these v4.0 re
 
 The [integration scenarios](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs) exercise different parts of the table:
 
-- `GaneshaMem_AuthSys_ExercisesV40ThroughThePublicClient` checks security flavors, guarded creation and collision, literal directory names, stateful and anonymous I/O, metadata, same-directory rename and removal.
-- `GaneshaMem_ContinuesByHandleAndMovesBetweenDirectories` forces READDIR continuation, then checks file identity and bytes across a directory move.
+- `AuthSysExercisesNamespaceMetadataAndIo` checks security flavors, guarded creation and collision, literal directory names, stateful and anonymous I/O, metadata, same-directory rename and removal.
+- `ContinuesByHandleAndMovesBetweenDirectories` forces READDIR continuation, then checks file identity and bytes across a directory move.
+
+Current .NET 10 CI runs both scenarios against two fixture implementations: NFS-Ganesha 4.3 MEM and Ubuntu 24.04 Linux kernel NFS, each over loopback TCP 2049 using AUTH_SYS and a writable disposable `/export`. See the [fixture and artifacts](../tests/integration/README.md#experimental-nfsv40-fixture) for results and the exact package/kernel version. The kernel run does not establish compatibility with other exports, authentication settings, reclaim or restart recovery.
+
+The Linux kernel fixture showed that changing from path lookup to PUTFH after page one could change the cookie representation and repeat entries. The current client resolves the path once and performs every READDIR through the same explicit handle. It passes back the cookie and verifier without interpreting or normalizing either value, at the cost of a separate initial handle lookup.
 
 The **scripted peer** checks the following representative [protocol errors](https://www.rfc-editor.org/rfc/rfc7530#section-13) in addition to successful replies. The table omits the `NFS4ERR_` prefix. These are not claims that both servers produced every error.
 
