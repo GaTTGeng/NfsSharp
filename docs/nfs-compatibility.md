@@ -210,6 +210,8 @@ Dispatch is attempted at most once, even for reads. The metadata fixture uses a 
 
 ### NFSv4.2 advanced operations
 
+See the [NFSv4.2 verification matrix](nfsv42-conformance.md) for inherited requirements, feature dependencies and explicit backend evidence.
+
 The experimental direct profile requires explicit minor version 2, `EnableExperimentalNfsV42 = true`, and `PortmapPort = 0` with TCP/AUTH_SYS. It shares the v4.1-style single-slot session and documented basic direct helpers; no raw COMPOUND, automatic replay, or version downgrade is available. The [internal v4.2 session tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) require Linux kernel NFS and Ganesha VFS to accept minor version 2 and reject minor version 1. The session requests operation fencing in EXCHANGE_ID; only an explicit INVAL during registration permits one same-version retry without that optional bit.
 
 The [range integration tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) exercise real opens and close, allocation and retained file size, neighboring data, hole reads, and SEEK results. `SeekExtentAsync` exposes the wire EOF flag. `SeekAsync.IsHole` instead reports a hole located before EOF. The test requires NXIO when the requested starting offset is beyond EOF. Advanced helpers remain gated below minor version 2.

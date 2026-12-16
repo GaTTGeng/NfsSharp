@@ -1,0 +1,32 @@
+# NFSv4.2 implementation and verification matrix
+
+NfsSharp's experimental direct NFSv4.2 profile targets .NET 10 over TCP with AUTH_SYS. It uses one forechannel slot without a backchannel or automatic state recovery. It does not silently downgrade the minor version or replay a mutation whose outcome is unknown. This is a scoped client profile, not a claim of full protocol conformance.
+
+## Inherited NFSv4.1 requirements
+
+[RFC 7862 §1.2](https://www.rfc-editor.org/rfc/rfc7862.html#section-1.2) builds on required NFSv4.1 features; [§13](https://www.rfc-editor.org/rfc/rfc7862.html#section-13) and [RFC 8881 §17](https://www.rfc-editor.org/rfc/rfc8881.html#section-17) distinguish server operation requirements from the operations a client needs for its environment. A server-required operation is not necessarily a required public client API. For example, a read-only client does not need to send WRITE.
+
+| Area | Current profile and remaining work |
+| --- | --- |
+| Authentication | [RFC 8881 §2.2.1](https://www.rfc-editor.org/rfc/rfc8881.html#section-2.2.1) requires client implementation of RPCSEC_GSS with Kerberos V5 authentication and integrity (`krb5` and `krb5i`, QOP 0); privacy (`krb5p`) is recommended for clients. Using AUTH_SYS is distinct from implementing the required security flavors. Existing NFSv3 Kerberos does not establish NFSv4 security support. |
+| Writable client operations | Direct helpers cover ordinary open/read/write/commit/close, directory listing and selected namespace changes. Byte-range locking, general SETATTR, ACCESS and extended state management need separate coverage for broader writable-client use. |
+| Session and recovery | One TCP forechannel slot does not itself preclude conformance. Explicit new-client connection does not reclaim the old open/lock state; [RFC 8881 §8.4.2](https://www.rfc-editor.org/rfc/rfc8881.html#section-8.4.2) describes recovery of affected state. |
+| Callback-dependent features | A forechannel-only profile can omit a backchannel. Supporting one adds applicable callback duties, including CB_RECALL_SLOT. Delegations and pNFS are optional but bring their own recall and state requirements when enabled. |
+
+## NFSv4.2 feature evidence
+
+[RFC 7862 §13](https://www.rfc-editor.org/rfc/rfc7862.html#section-13) marks the new features optional overall, with requirements that apply when a feature is implemented. [RFC 7863](https://www.rfc-editor.org/rfc/rfc7863.html) defines the wire formats. Wire tests, a server's explicit rejection and successful real-server interoperability are different kinds of evidence.
+
+| Feature | Evidence and limits |
+| --- | --- |
+| Minor version and sessions | [NfsV42IntegrationTests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) verifies an explicit minor version 2 session on isolated Ubuntu Linux kernel NFS and NFS-Ganesha 4.3 VFS, both configured for minor version 2 only. [#182](https://github.com/GaTTGeng/NfsSharp/pull/182) |
+| SEEK, ALLOCATE, DEALLOCATE | Experimental direct operations verified on both Linux kernel NFS and Ganesha VFS. The cases verify sparse-range bytes, neighboring bytes, retained size, and NXIO when SEEK starts beyond EOF. [#183](https://github.com/GaTTGeng/NfsSharp/pull/183) |
+| READ_PLUS | Internal only. Linux returned exact file bytes; the Ganesha VFS fixture returned different bytes and does not establish data correctness. Do not count a passing test of that observed behavior as equivalent to Linux readback. [#184](https://github.com/GaTTGeng/NfsSharp/pull/184) |
+| IO_ADVISE | Internal only. Linux returned NOTSUPP; no positive real-server result, and the packaged Ganesha case does not send this request. [#184](https://github.com/GaTTGeng/NfsSharp/pull/184) |
+| COPY and CLONE | Verification pending: same-server COPY on Linux ext4 and CLONE on a distinct reflink-enabled XFS fixture. Ganesha V4.3 [dispatches these operations to not-supported](https://github.com/nfs-ganesha/nfs-ganesha/blob/V4.3/src/Protocols/NFS/nfs4_Compound.c); source evidence is not a runtime result. [#185](https://github.com/GaTTGeng/NfsSharp/pull/185) |
+| Cross-server and async offload | Wire work only, not live support. Inter-server copy requires two cooperating endpoints and COPY_NOTIFY; asynchronous copy needs completion and callback evidence, with applicable OFFLOAD_STATUS and OFFLOAD_CANCEL behavior. RPCSEC_GSSv3 copy authorization requires a separate compatible fixture. [#186](https://github.com/GaTTGeng/NfsSharp/pull/186) |
+| WRITE_SAME | Required if application data blocks are implemented. No positive real-server fixture is verified. Ordinary WRITE is not evidence for this operation. |
+| LAYOUTERROR and LAYOUTSTATS | Need a real pNFS metadata/data-server layout and report verification. NFSv4.2 uses GETDEVICEINFO, not the retired GETDEVICELIST. Receiving an acknowledgement alone does not prove remediation or adaptive behavior. |
+| Attributes and labeled NFS | CLONE_BLKSIZE, SPACE_FREED, CHANGE_ATTR_TYPE and SEC_LABEL need separate evidence, including explicit attribute absence when applicable. Labeled NFS additionally needs a compatible policy enforced by participating systems. |
+
+No later NFSv4 extension is implied by this matrix. See the [compatibility matrix](nfs-compatibility.md) for the public client contract.
