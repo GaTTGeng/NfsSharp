@@ -253,7 +253,7 @@ public sealed class NfsV40ConformanceTests
         Assert.Contains($"NFSv4.{minor} sessions are not supported", error.Message);
         Assert.Equal(minor, request.MinorVersion);
         Assert.Empty(await client.ReadDirAsync("/export", ct));
-    }, DirectoryPage());
+    }, ResolveExportDirectory(), DirectoryPage());
 
     [Fact]
     public Task LaterOpcodesCannotBeSentThroughAV40Compound() => Session(async (client, ct) =>
@@ -270,7 +270,7 @@ public sealed class NfsV40ConformanceTests
             Assert.Null(error.Status);
         }
         Assert.Empty(await client.ReadDirAsync("/export", ct));
-    }, DirectoryPage());
+    }, ResolveExportDirectory(), DirectoryPage());
 
     [Fact]
     public Task V42HelpersDoNotReachTheV40Peer() => Session(async (client, ct) =>
@@ -281,7 +281,7 @@ public sealed class NfsV40ConformanceTests
         await Assert.ThrowsAsync<NfsException>(() => client.CopyAsync("/file", 0, "/other", 0, 1, ct));
         await Assert.ThrowsAsync<NfsException>(() => client.CloneAsync("/file", "/other", ct));
         Assert.Empty(await client.ReadDirAsync("/export", ct));
-    }, DirectoryPage());
+    }, ResolveExportDirectory(), DirectoryPage());
 
     [Fact]
     public Task RawCompoundReturnsOrderedResultsWithoutMutatingTheRequest() => Session(async (client, ct) =>
@@ -357,7 +357,7 @@ public sealed class NfsV40ConformanceTests
             Assert.Equal(17UL, r.ULong());
             Assert.Equal(384u, r.UInt());
         }, w => { w.UInt(2); w.UInt(status == 0 ? 0x10u : 0u); w.UInt(0x2); }, status), GetFh),
-        DirectoryPage());
+        ResolveExportDirectory(), DirectoryPage());
 
     [Theory]
     [InlineData(false)]
@@ -374,7 +374,7 @@ public sealed class NfsV40ConformanceTests
         Assert.Contains("no supported result layout", error.Message);
         Assert.Null(error.Status);
         Assert.Empty(await client.ReadDirAsync("/export", ct));
-    }, DirectoryPage());
+    }, ResolveExportDirectory(), DirectoryPage());
 
     [Fact]
     public Task LookupFailureStopsThePrefixAndANewRequestCanSucceed() => Session(async (client, ct) =>
@@ -461,7 +461,7 @@ public sealed class NfsV40ConformanceTests
             Assert.True(a.HasAttribute(NfsV4Attr.Type));
             Assert.False(a.HasAttribute(NfsV4Attr.Size));
         });
-    }, Call("readdir", Root, Export, GetFh, new(26, Page(0, 0), w =>
+    }, ResolveExportDirectory(), Call("readdir", PutFh, new(26, Page(0, 0), w =>
     {
         w.ULong(27);
         Entry(3, "absent", null);
@@ -484,6 +484,8 @@ public sealed class NfsV40ConformanceTests
         }
     })));
 
+    private const ulong DirectoryCookie = 0x52A1_0000_0000_0041UL;
+
     [Fact]
     public Task DirectoryPagesCarryTheVerifierAndDirectoryHandle() => Session(async (client, ct) =>
     {
@@ -491,9 +493,10 @@ public sealed class NfsV40ConformanceTests
         var entry = Assert.Single(entries);
         Assert.Equal(51UL, entry.Attributes!.Fileid);
         Assert.Equal("file", entry.Name);
+        Assert.Equal(DirectoryCookie, entry.Cookie);
     },
-    FirstDirectoryPage(),
-    Call("readdir", PutFh, new(26, Page(4, 27), w => { w.ULong(27); w.Bool(false); w.Bool(true); })));
+    ResolveExportDirectory(), FirstDirectoryPage(),
+    Call("readdir", PutFh, new(26, Page(DirectoryCookie, 27), w => { w.ULong(27); w.Bool(false); w.Bool(true); })));
 
     [Fact]
     public Task StaleDirectoryHandleFailsTheWholeListingButNotTheConnection() => Session(async (client, ct) =>
@@ -502,13 +505,24 @@ public sealed class NfsV40ConformanceTests
         Assert.Equal(70u, failure.Status); // NFS4ERR_STALE
         Assert.Contains("op[0] Putfh", failure.Message);
         Assert.Equal("fresh", Assert.Single(await client.ReadDirAsync("/export", ct)).Name);
-    }, FirstDirectoryPage(), Call("readdir", PutFh with { Error = 70 }, new(26, Page(4, 27))),
-        DirectoryPage("fresh"));
+    }, ResolveExportDirectory(), FirstDirectoryPage(), Call("readdir", PutFh with { Error = 70 }, new(26, Page(DirectoryCookie, 27))),
+        ResolveExportDirectory(), DirectoryPage("fresh"));
+
+    [Fact]
+    public Task MissingDirectoryHandleFailsBeforeReadingAPage() => Session(async (client, ct) =>
+    {
+        var failure = await Assert.ThrowsAsync<NfsException>(() => client.ReadDirAsync("/export", ct));
+        Assert.True(failure.IsNotFound);
+        Assert.Contains("op[1] Lookup", failure.Message);
+        Assert.Empty(await client.ReadDirAsync("/export", ct));
+    }, Call("readdir-handle", Root, Export with { Error = 2 }, GetFh), ResolveExportDirectory(), DirectoryPage());
+
+    private static Exchange ResolveExportDirectory() => Call("readdir-handle", Root, Export, GetFh);
 
     private static Exchange FirstDirectoryPage() =>
-        Call("readdir", Root, Export, GetFh, new(26, Page(0, 0), w =>
+        Call("readdir", PutFh, new(26, Page(0, 0), w =>
         {
-            w.ULong(27); w.Bool(true); w.ULong(4); w.Str("file");
+            w.ULong(27); w.Bool(true); w.ULong(DirectoryCookie); w.Str("file");
             w.UInt(1); w.UInt(0x100002); w.UInt(12); w.UInt(1); w.ULong(51);
             w.Bool(false); w.Bool(false);
         }));
@@ -518,7 +532,7 @@ public sealed class NfsV40ConformanceTests
     {
         var entries = await client.ReadDirAsync("/export", ct);
         Assert.Equal([@"a\b", "next"], entries.Select(entry => entry.Name));
-    }, DirectoryPage(@"a\b", "next"));
+    }, ResolveExportDirectory(), DirectoryPage(@"a\b", "next"));
 
     [Theory]
     [InlineData("")]
@@ -529,10 +543,10 @@ public sealed class NfsV40ConformanceTests
     public Task ReadDirRejectsInvalidReturnedComponents(string name) => Session(async (client, ct) =>
     {
         await Assert.ThrowsAsync<NfsException>(() => client.ReadDirAsync("/export", ct));
-    }, DirectoryPage(name));
+    }, ResolveExportDirectory(), DirectoryPage(name));
 
     private static Exchange DirectoryPage(params string[] names) =>
-        Call("readdir", Root, Export, GetFh, new(26, Page(0, 0), w =>
+        Call("readdir", PutFh, new(26, Page(0, 0), w =>
         {
             w.ULong(27);
             ulong cookie = 3;
@@ -598,7 +612,7 @@ public sealed class NfsV40ConformanceTests
         Assert.Equal(10018u, failure.Status); // NFS4ERR_RESOURCE
         Assert.Contains("op[2] SaveFh", failure.Message);
         Assert.Equal("a", Assert.Single(await client.ReadDirAsync("/export", ct)).Name);
-    }, Rename(saveError: 10018), DirectoryPage("a"));
+    }, Rename(saveError: 10018), ResolveExportDirectory(), DirectoryPage("a"));
 
     private static Exchange Rename(uint error = 0, uint saveError = 0) =>
         Call("rename", Root, Export, new(32, Error: saveError), Root, Export, new(15, r => Assert.Equal("dir", r.Str())),
@@ -655,7 +669,7 @@ public sealed class NfsV40ConformanceTests
         Assert.Equal(17u, failure.Status); // NFS4ERR_EXIST
         Assert.Contains("op[2] Open", failure.Message);
         Assert.Equal("file", Assert.Single(await client.ReadDirAsync("/export", ct)).Name);
-    }, Open(true, false, error: 17), DirectoryPage("file"));
+    }, Open(true, false, error: 17), ResolveExportDirectory(), DirectoryPage("file"));
 
     [Fact]
     public Task GetFhFailureAfterSuccessfulOpenRetiresTheConnection() => Session(async (client, ct) =>
@@ -710,7 +724,7 @@ public sealed class NfsV40ConformanceTests
     {
         var ex = await Assert.ThrowsAsync<NfsException>(() => client.ReadDirAsync("/export", ct));
         Assert.Contains("progress", ex.Message);
-    }, Call("readdir", Root, Export, GetFh, new(26, Page(0, 0),
+    }, ResolveExportDirectory(), Call("readdir", PutFh, new(26, Page(0, 0),
         w => { w.ULong(0); w.Bool(false); w.Bool(false); })));
 
     [Theory]
@@ -724,8 +738,8 @@ public sealed class NfsV40ConformanceTests
             else await client.ReadDirAsync("/export", ct);
         });
         Assert.Equal(13u, ex.Status);
-    }, tag == "getattr" ? Call(tag, Root, Export, new(9, FileMask, Error: 13)) :
-        Call(tag, Root, Export, GetFh, new(26, Page(0, 0), Error: 13)));
+    }, tag == "getattr" ? [Call(tag, Root, Export, new(9, FileMask, Error: 13))] :
+        [ResolveExportDirectory(), Call(tag, PutFh, new(26, Page(0, 0), Error: 13))]);
 
     [Fact]
     public Task UnsupportedMinorVersionHasNoResultPrefix() => Session(async (client, ct) =>
@@ -819,7 +833,7 @@ public sealed class NfsV40ConformanceTests
         await caller.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetAttributesAsync("/", caller.Token));
         Assert.Empty(await client.ReadDirAsync("/export", ct));
-    }, DirectoryPage());
+    }, ResolveExportDirectory(), DirectoryPage());
 
     [Theory]
     [InlineData("unexpected")]

@@ -31,10 +31,4 @@ for attempt in {1..30}; do
 done
 docker exec "$id" rpcinfo -n 2049 -t 127.0.0.1 100003 4 | tee "$results/rpcinfo.txt"
 
-status=0
-NFSSHARP_RUN_NFSV40_INTEGRATION=1 dotnet test tests/NfsSharp.Tests/NfsSharp.Tests.csproj \
-    --configuration Release --filter "Category=NfsV40Integration" \
-    --logger 'trx;LogFileName=nfsv40.trx' --results-directory "$results" \
-    2>&1 | tee "$results/test.log" || status=$?
-python3 tests/integration/nfs-v40/verify-results.py "$results/nfsv40.trx" | tee "$results/summary.txt"
-exit "$status"
+bash tests/integration/nfs-v40/run-tests.sh "$results"
