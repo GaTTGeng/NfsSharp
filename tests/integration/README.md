@@ -35,27 +35,15 @@ The second scenario uses a 1,024-byte READDIR limit and enough names to require 
 
 This is **not** a public client connection test. The opt-in test uses a separate, read-only Ganesha 4.3 MEM export and an existing RPC stream on loopback TCP 20491. Reserve that port on a dedicated Linux host. Never point the test at an existing export. The v4.0 fixture is not interchangeable.
 
-From the repository root with Docker and the .NET 10 SDK:
+From the repository root with Docker, Python 3 and the .NET 10 SDK:
 
 ```bash
-(
-  set -e
-  docker build -t nfssharp-v41-test tests/integration/nfs-server
-  id=$(docker run -d --rm -p 127.0.0.1:20491:20491/tcp \
-    -v "$PWD/tests/integration/nfs-server/ganesha-v41.conf:/etc/ganesha/ganesha.conf:ro" \
-    nfssharp-v41-test)
-  trap 'docker stop "$id" >/dev/null' EXIT
-  for i in {1..30}; do
-    if docker exec "$id" rpcinfo -n 20491 -t 127.0.0.1 100003 4 >/dev/null 2>&1; then break; fi
-    sleep 1
-  done
-  docker exec "$id" rpcinfo -n 20491 -t 127.0.0.1 100003 4
-  NFSSHARP_RUN_NFSV41_INTEGRATION=1 dotnet test tests/NfsSharp.Tests/NfsSharp.Tests.csproj \
-    -c Release --filter "Category=NfsV41Integration"
-)
+bash tests/integration/nfs-v41/run.sh
 ```
 
 Only minor version 1 is enabled. AUTH_SYS uses UID/GID 65534 on an unprivileged source port. The test checks a single session, directory types before and after one missing name, then session and client ID cleanup. It never creates or modifies files. The [evidence matrix](../../docs/nfs-compatibility.md#nfsv41-session-operations) separates these results from local slot tests and the public gate.
+
+The CI job runs the same script on .NET 10. It fails on a skipped, missing or duplicated result, and uploads fresh TRX, counts, versions and server logs as `nfs-v41-metadata-integration-results`.
 
 ## Kerberos integration fixture
 
@@ -113,6 +101,7 @@ The `CI` workflow publishes real-server evidence separately from the normal buil
 | `NFSv3 integration (Linux kernel)` | Installs and configures Ubuntu's kernel NFS server, then runs the same integration tests. | `nfs-v3-kernel-integration-results` |
 | `Experimental NFSv4.0 integration (NFS-Ganesha)` | Runs the three v4.0-only TCP/AUTH_SYS scenarios against the disposable MEM export and verifies their TRX results. | `nfs-v40-integration-results` |
 | `Experimental NFSv4.0 integration (Linux kernel)` | Runs and verifies the same v4.0-only TCP/AUTH_SYS scenarios on a fresh Ubuntu 24.04 kernel server with a disposable export. | `nfs-v40-kernel-integration-results` |
+| `Internal NFSv4.1 metadata integration (NFS-Ganesha)` | Runs the connection, metadata/status and cleanup baseline against the v4.1-only read-only MEM fixture; does not enable the public API. | `nfs-v41-metadata-integration-results` |
 
 The NFSv3 integration artifacts include test results, server versions and configuration evidence, RPC registrations, export state, and server logs captured even when tests fail. A pull request that changes verified NFSv3 behavior should have both server jobs passing, or the PR should explain why one is not relevant.
 
