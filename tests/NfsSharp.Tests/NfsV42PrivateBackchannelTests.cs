@@ -194,7 +194,7 @@ public sealed partial class NfsV42PrivateBackchannelTests
     private static async Task<CompoundCall> ReadCompoundCallAsync(Stream stream, uint operation, CancellationToken ct) =>
         ParseCompoundCall(await RpcTransport.ReceiveRecordAsync(stream, ct), operation);
 
-    private static CompoundCall ParseCompoundCall(byte[] record, uint operation)
+    private static CompoundCall ParseCompoundCall(byte[] record, uint operation, uint operationCount = 1)
     {
         var reader = new XdrReader(record);
         var xid = reader.UInt();
@@ -209,7 +209,7 @@ public sealed partial class NfsV42PrivateBackchannelTests
         Assert.Empty(reader.Opaque());
         var tag = reader.Opaque();
         Assert.Equal(2u, reader.UInt());
-        Assert.Equal(1u, reader.UInt());
+        Assert.Equal(operationCount, reader.UInt());
         Assert.Equal(operation, reader.UInt());
         return new(xid, tag, operation, reader);
     }
