@@ -170,16 +170,18 @@ internal sealed class NfsV41Session
     private static async Task<(ulong Client, uint Sequence)> ExchangeAsync(
         IRpcCallClient rpc, uint minorVersion, CancellationToken ct)
     {
-        var reply = await SingleAsync(rpc, minorVersion, NfsV4Op.ExchangeId, w =>
+        XdrReader reply;
+        try
         {
-            w.FixedBytes(RandomNumberGenerator.GetBytes(8));
-            w.Opaque(RandomNumberGenerator.GetBytes(16));
-            const uint useNonPnfs = 0x10000;
-            const uint supportsFencedOperations = 0x0004; // RFC 7862 §14.1
-            w.UInt(useNonPnfs | (minorVersion == 2 ? supportsFencedOperations : 0));
-            w.UInt(0); // SP4_NONE
-            w.UInt(0); // no implementation ID
-        }, ct);
+            reply = await RequestAsync(requestFencing: minorVersion == 2);
+        }
+        catch (NfsException ex) when (minorVersion == 2 && ex.Status == NfsV4Status.Inval)
+        {
+            // Some v4.2 implementations reject the recommended fencing bit.
+            // This is a definitive registration refusal, not a lost or uncertain reply.
+            // Try one fresh identity at the same minor version without the optional bit.
+            reply = await RequestAsync(requestFencing: false);
+        }
         var client = reply.ULong();
         var sequence = reply.UInt();
         var flags = reply.UInt();
@@ -210,6 +212,17 @@ internal sealed class NfsV41Session
         }
         End(reply);
         return (client, sequence);
+
+        Task<XdrReader> RequestAsync(bool requestFencing) => SingleAsync(rpc, minorVersion, NfsV4Op.ExchangeId, w =>
+        {
+            w.FixedBytes(RandomNumberGenerator.GetBytes(8));
+            w.Opaque(RandomNumberGenerator.GetBytes(16));
+            const uint useNonPnfs = 0x10000;
+            const uint supportsFencedOperations = 0x0004; // RFC 7862 §14.1
+            w.UInt(useNonPnfs | (requestFencing ? supportsFencedOperations : 0));
+            w.UInt(0); // SP4_NONE
+            w.UInt(0); // no implementation ID
+        }, ct);
     }
 
     private static async Task<(byte[] Id, NfsV41CreateSessionChannels Channels)> CreateAsync(

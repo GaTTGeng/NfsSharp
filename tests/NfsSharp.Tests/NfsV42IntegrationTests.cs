@@ -46,8 +46,15 @@ public sealed class NfsV42IntegrationTests
         await connection.ConnectAsync(IPAddress.Loopback, 2049, timeout.Token);
         await using var rpc = new RpcClient(connection.GetStream(), Options);
 
-        var error = await Assert.ThrowsAsync<NfsException>(() =>
-            NfsV41Session.OpenAsync(rpc, timeout.Token, minorVersion: 1));
-        Assert.Equal(NfsV4Status.MinorVersMismatch, error.Status);
+        // A zero-operation COMPOUND probes only minor-version availability.
+        // Use an empty tag so servers that omit the echo on mismatch are also observable.
+        var request = new XdrWriter();
+        request.Str("");
+        request.UInt(1);
+        request.UInt(0);
+        var reader = await rpc.CallAsync(100003, 4, 1, request.ToArray(), timeout.Token);
+        var response = NfsV4CompoundResponse.Decode(reader, "", []);
+        Assert.Equal(NfsV4Status.MinorVersMismatch, response.Status);
+        Assert.Empty(response.Results);
     }
 }

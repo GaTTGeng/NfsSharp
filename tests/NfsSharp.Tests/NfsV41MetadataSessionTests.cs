@@ -47,14 +47,16 @@ public sealed class NfsV41MetadataSessionTests
         body(r, w);
     };
 
-    private static Exchange Register(uint flags = 0x10000, uint minorVersion = 1) => Call(42, (r, w) =>
+    private static Exchange Register(uint flags = 0x10000, uint minorVersion = 1, uint status = 0,
+        bool requestFencing = true) => Call(42, (r, w) =>
     {
         r.FixedBytes(8);
         Assert.Equal(16, r.Opaque(1024).Length);
-        Assert.Equal(minorVersion == 2 ? 0x10004u : 0x10000u, r.UInt());
+        Assert.Equal(minorVersion == 2 && requestFencing ? 0x10004u : 0x10000u, r.UInt());
         Assert.Equal(0u, r.UInt()); // SP4_NONE
         Assert.Equal(0u, r.UInt());
 
+        if (status != 0) return;
         w.ULong(Client);
         w.UInt(SetupSequence);
         w.UInt(flags);
@@ -67,7 +69,7 @@ public sealed class NfsV41MetadataSessionTests
         w.Str("fixture");
         w.ULong(1);
         w.UInt(0);
-    }, minorVersion: minorVersion);
+    }, status, minorVersion: minorVersion);
 
     private static Exchange Create(uint maxOperations = 4, uint status = 0, uint minorVersion = 1) => Call(43, (r, w) =>
     {
@@ -176,6 +178,28 @@ public sealed class NfsV41MetadataSessionTests
         var error = await Assert.ThrowsAsync<NfsException>(() =>
             NfsV41Session.OpenAsync(peer, CancellationToken.None, minorVersion: 2));
         Assert.Equal(10021u, error.Status);
+        peer.Verify();
+    }
+
+    [Fact]
+    public async Task RefusedMinorTwoFencingIsRetriedOnceWithoutChangingMinorVersion()
+    {
+        var peer = new Peer(Register(minorVersion: 2, status: 22),
+            Register(minorVersion: 2, requestFencing: false), Create(minorVersion: 2),
+            Destroy(minorVersion: 2), Release(minorVersion: 2));
+        var session = await NfsV41Session.OpenAsync(peer, CancellationToken.None, minorVersion: 2);
+        await session.CloseAsync(CancellationToken.None);
+        peer.Verify();
+    }
+
+    [Fact]
+    public async Task RepeatedMinorTwoRegistrationRefusalDoesNotAttemptFurtherNegotiation()
+    {
+        var peer = new Peer(Register(minorVersion: 2, status: 22),
+            Register(minorVersion: 2, status: 22, requestFencing: false));
+        var error = await Assert.ThrowsAsync<NfsException>(() =>
+            NfsV41Session.OpenAsync(peer, CancellationToken.None, minorVersion: 2));
+        Assert.Equal(22u, error.Status);
         peer.Verify();
     }
 
