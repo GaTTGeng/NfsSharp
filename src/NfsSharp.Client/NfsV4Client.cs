@@ -628,7 +628,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     /// The returned bits describe the server's response, not a guarantee of changed behavior.
     /// An unsupported IO_ADVISE is surfaced before READ; no plain READ is substituted.
     /// </remarks>
-    public async Task<(byte[] Data, NfsV4Bitmap AcceptedHints)> ReadWithAdviceAsync(
+    internal async Task<(byte[] Data, NfsV4Bitmap AcceptedHints)> ReadWithAdviceAsync(
         string path, ulong offset, uint count, IReadOnlyList<NfsV42IoAdviceHint> hints, CancellationToken ct)
     {
         RequireV42("IO_ADVISE");

@@ -238,9 +238,7 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
                     // Reassess the internal-only restriction if this fixture starts returning correct bytes.
                     Assert.Equal(0, decoded[0]);
                     Assert.NotEqual(ordinaryRead[0], decoded[0]);
-                    var read = await client.ReadWithAdviceAsync(file, 0, (uint)expected.Length, hints, ct);
-                    Assert.Equal(expected, read.Data);
-                    Assert.All(read.AcceptedHints.Masks, word => Assert.Equal(0u, word));
+                    // No advisory request is sent to a fixture without verified safe support.
                     break;
                 default:
                     throw new InvalidOperationException("The NFSv4.2 fixture must name its backend.");

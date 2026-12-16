@@ -25,6 +25,21 @@ public sealed class NfsV42ReadPlusTests
     }
 
     [Fact]
+    public void AdviceBitmapDoesNotConsumeTheFollowingReadResult()
+    {
+        var response = NfsV4CompoundResponse.Decode(Wire(
+            "00000000 00000000 00000002 " +
+            "0000003F 00000000 00000001 00000102 " + // IO_ADVISE, success, sequential and read bits
+            "00000019 00000000 00000001 00000003 A1B2C300"), // READ, success, EOF, bytes
+            "", [NfsV4Op.IoAdvise, NfsV4Op.Read]);
+        Assert.Equal(new uint[] { 0x102 }, NfsV4Bitmap.Decode(response.Results[0].Data!).Masks);
+        var read = response.Results[1].Data!;
+        Assert.True(read.Bool());
+        Assert.Equal(new byte[] { 0xa1, 0xb2, 0xc3 }, read.Opaque());
+        Assert.Equal(0, read.Remaining);
+    }
+
+    [Fact]
     public void PreservesWholeHoleEvenWhenRequestWouldOnlyCoverItsMiddle()
     {
         // A request for [0x2000, 0x3000) can return the whole hole.

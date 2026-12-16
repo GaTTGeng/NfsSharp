@@ -45,7 +45,7 @@ An implemented method without real-server verification remains partial or experi
 | [Direct NFSv4.0 helper profile](#supported-nfsv40-profile) | **Supported** | M5 |
 | Raw NFSv4.0 COMPOUND | **Experimental** | M5 |
 | [Direct NFSv4.1 helper profile](#supported-nfsv41-profile) | **Supported** | M5 |
-| NFSv4.2 SEEK, ALLOCATE, DEALLOCATE, IO_ADVISE, synchronous intra-server COPY, and CLONE | **Experimental**; explicit opt-in and backend-specific operation availability | M5 |
+| NFSv4.2 SEEK, ALLOCATE, DEALLOCATE, synchronous intra-server COPY, and CLONE | **Experimental**; explicit opt-in and backend-specific operation availability | M5 |
 | NFSv4.2 asynchronous offload, inter-server COPY, and other advanced operations | **Gated** or not yet exposed | M5 |
 | Multi-server interoperability matrix | **Partial** | M2/M7 |
 | IPv6 and additional transport support | **Research** | M7 |
@@ -220,11 +220,11 @@ The [range integration tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs)
 | ALLOCATE | `AllocateAsync` | Experimental: write-open state, file growth and zero readback on the tested fixtures. | Storage exhaustion and durable reservation guarantees across failures. |
 | DEALLOCATE | `DeallocateAsync` | Experimental: write-open state, retained size, zeroed hole and unchanged adjacent data. | Additional filesystems, server versions and failure boundaries. |
 | READ_PLUS | Internal only | Linux reconstructs the exact sparse file bytes. The packaged Ganesha VFS peer returns success and EOF but its extents omit written prefix bytes; ordinary READ proves those bytes were stored. Literal XDR fixtures separately cover whole-hole extents. | No public read path uses this response; Ganesha is incompatible for this operation in the tested package. |
-| IO_ADVISE | `ReadWithAdviceAsync` | Experimental: READ occurs on the same open state after the server accepts the advisory request. Ganesha VFS returned no accepted bits, while Linux returned NOTSUPP. | No verified backend that acts on a specific advice hint; no performance assurance. |
+| IO_ADVISE | Internal only | Linux returns NOTSUPP. A literal response fixture verifies advice bitmap and read result framing. | No safe positive real-server result has been established; Ganesha VFS advisory calls are not enabled. |
 | COPY | `CopyAsync` | Experimental: synchronous same-server COPY, separate read/write OPEN state, exact Linux range readback with preserved neighboring bytes. Ganesha VFS returns NOTSUPP. A stability shortfall requires COMMIT with the same verifier. | Async and inter-server copy, other backends and cross-filesystem boundaries. |
 | CLONE | `CloneAsync`, `CloneRangeAsync`, `GetCloneBlockSizeAsync` | Experimental: native CLONE on Linux XFS with reflink enabled, reported allocation granularity and independent writes after clone. Ganesha VFS returns NOTSUPP. | Other reflink backends, cross-filesystem boundaries and arbitrary unaligned ranges. |
 
-Other v4.2 opcode names have no dedicated client helpers. A local rejection does not establish how a server would report an unsupported operation. An IO_ADVISE result reports the hints returned by the peer, not a promise to implement them.
+Other v4.2 opcode names have no dedicated client helpers. A local rejection does not establish how a server would report an unsupported operation.
 
 #### RFC 7862/7863 baseline feature inventory
 
