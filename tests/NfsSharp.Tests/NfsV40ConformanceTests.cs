@@ -285,6 +285,84 @@ public sealed class NfsV40ConformanceTests
     }, Call("handle", Root, GetFh));
 
     [Fact]
+    public Task RawCompoundDecodesAccessBeforeASecondResult() => Session(async (client, ct) =>
+    {
+        var mask = new XdrWriter();
+        mask.UInt(3); // Read and lookup.
+        var response = await client.CompoundAsync(new()
+        {
+            Tag = "access-handle",
+            Operations = [new() { Op = NfsV4Op.PutRootFh },
+                new() { Op = NfsV4Op.Access, Args = mask.ToArray() }, new() { Op = NfsV4Op.GetFh }]
+        }, ct);
+        Assert.Equal(0u, response.Status);
+        var access = response.Results[1].Data!;
+        Assert.Equal(3u, access.UInt());
+        Assert.Equal(1u, access.UInt());
+        Assert.Equal(0, access.Remaining);
+        Assert.Equal(new byte[] { 3, 4, 5 }, response.Results[2].Data!.Opaque());
+    }, Call("access-handle", Root,
+        new(3, r => Assert.Equal(3u, r.UInt()), w => { w.UInt(3); w.UInt(1); }), GetFh));
+
+    [Theory]
+    [InlineData(0u)]
+    [InlineData(13u)]
+    public Task RawSetAttrPreservesTheStatusAndAppliedBitmap(uint status) => Session(async (client, ct) =>
+    {
+        var arg = new XdrWriter();
+        NfsV4StateId.Anonymous.Encode(arg);
+        NfsV4Bitmap.Of(NfsV4Attr.Size, NfsV4Attr.Mode).Encode(arg);
+        arg.UInt(12);
+        arg.ULong(17);
+        arg.UInt(384);
+        var name = new XdrWriter();
+        name.Str("file");
+        var response = await client.CompoundAsync(new()
+        {
+            Tag = "set-attrs",
+            Operations = [new() { Op = NfsV4Op.PutRootFh },
+                new() { Op = NfsV4Op.Lookup, Args = name.ToArray() },
+                new() { Op = NfsV4Op.SetAttr, Args = arg.ToArray() }, new() { Op = NfsV4Op.GetFh }]
+        }, ct);
+        Assert.Equal(status, response.Status);
+        Assert.Equal(status == 0 ? 4 : 3, response.Results.Count);
+        var result = response.Results[2];
+        Assert.Equal(NfsV4Op.SetAttr, result.Op);
+        Assert.Equal(status, result.Status);
+        Assert.Equal([status == 0 ? 0x10u : 0u, 0x2u], NfsV4Bitmap.Decode(result.Data!).Masks);
+        Assert.Equal(0, result.Data!.Remaining);
+        if (status == 0)
+            Assert.Equal(new byte[] { 3, 4, 5 }, response.Results[3].Data!.Opaque());
+        Assert.Empty(await client.ReadDirAsync("/export", ct));
+    }, Call("set-attrs", Root, Leaf,
+        new(34, r =>
+        {
+            Assert.Equal(new byte[16], r.FixedBytes(16));
+            Assert.Equal([0x10u, 0x2u], NfsV4Bitmap.Decode(r).Masks);
+            Assert.Equal(12u, r.UInt());
+            Assert.Equal(17UL, r.ULong());
+            Assert.Equal(384u, r.UInt());
+        }, w => { w.UInt(2); w.UInt(status == 0 ? 0x10u : 0u); w.UInt(0x2); }, status), GetFh),
+        DirectoryPage());
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task UnhandledV40ResultLayoutsAreRejectedBeforeSending(bool final) => Session(async (client, ct) =>
+    {
+        // OPENATTR is a v4.0 opcode, but this client does not support named attributes.
+        var operations = new List<NfsV4Operation> { new() { Op = NfsV4Op.PutRootFh },
+            new() { Op = NfsV4Op.OpenAttr, Args = [0, 0, 0, 0] } };
+        if (!final) operations.Add(new() { Op = NfsV4Op.GetFh });
+        var error = await Assert.ThrowsAsync<NfsException>(() =>
+            client.CompoundAsync(new() { Operations = operations }, ct));
+        Assert.Contains("op[1] OpenAttr", error.Message);
+        Assert.Contains("no supported result layout", error.Message);
+        Assert.Null(error.Status);
+        Assert.Empty(await client.ReadDirAsync("/export", ct));
+    }, DirectoryPage());
+
+    [Fact]
     public Task LookupFailureStopsThePrefixAndANewRequestCanSucceed() => Session(async (client, ct) =>
     {
         var ex = await Assert.ThrowsAsync<NfsException>(() => client.GetAttributesAsync("/export/file", ct));

@@ -477,7 +477,9 @@ public sealed class NfsV4CompoundResponse
             {
                 Op = op,
                 Status = status,
-                Data = status == NfsV4Status.Ok
+                // SETATTR is a struct, not a success-only union. Its result can report a
+                // partially applied attribute bitmap even when the operation fails.
+                Data = status == NfsV4Status.Ok || op == NfsV4Op.SetAttr
                     ? CaptureOperationResult(op, reader, last, expected is not null)
                     : null
             });
@@ -488,98 +490,67 @@ public sealed class NfsV4CompoundResponse
         return response;
     }
 
+    // The public v4.0 client uses the same table to reject operations it cannot decode.
+    internal static bool CanDecodeV40Result(NfsV4Op op) => GetV40ResultCapture(op) is not null;
+
+    private static Action<XdrWriter, XdrReader>? GetV40ResultCapture(NfsV4Op op) => op switch
+    {
+        NfsV4Op.Lookup or NfsV4Op.Putfh or NfsV4Op.PutRootFh or NfsV4Op.RestoreFh
+            or NfsV4Op.SaveFh or NfsV4Op.SetClientIdConfirm => static (_, _) => { },
+        NfsV4Op.Access => static (w, r) => { CaptureUInt(w, r); CaptureUInt(w, r); },
+        NfsV4Op.Close or NfsV4Op.OpenConfirm => CaptureStateId,
+        NfsV4Op.Commit => static (w, r) => CaptureFixedBytes(w, r, 8),
+        NfsV4Op.Create => static (w, r) => { CaptureChangeInfo(w, r); CaptureBitmap(w, r); },
+        NfsV4Op.GetAttr => CaptureFattr,
+        NfsV4Op.GetFh => CaptureOpaque,
+        NfsV4Op.Open => CaptureOpenResult,
+        NfsV4Op.Read => static (w, r) => { CaptureBool(w, r); CaptureOpaque(w, r); },
+        NfsV4Op.ReadDir => CaptureReadDir,
+        NfsV4Op.Remove => CaptureChangeInfo,
+        NfsV4Op.Rename => static (w, r) => { CaptureChangeInfo(w, r); CaptureChangeInfo(w, r); },
+        NfsV4Op.SecInfo => CaptureSecInfo,
+        NfsV4Op.SetAttr => CaptureBitmap,
+        NfsV4Op.SetClientId => static (w, r) => { CaptureULong(w, r); CaptureFixedBytes(w, r, 8); },
+        NfsV4Op.Write => static (w, r) => { CaptureUInt(w, r); CaptureUInt(w, r); CaptureFixedBytes(w, r, 8); },
+        _ => null
+    };
+
     /// <summary>
-    /// Copies one operation's result payload into a standalone reader so callers can decode it
-    /// later while this method keeps the COMPOUND reader positioned at the next operation.
+    /// Copies one operation's result payload into a standalone reader while keeping the original
+    /// reader positioned at the next operation.
     /// </summary>
     private static XdrReader CaptureOperationResult(NfsV4Op op, XdrReader reader, bool isLast, bool requestKnown)
     {
         var writer = new XdrWriter();
-        // Mirror each op's result layout exactly so the COMPOUND reader lands on the next op header.
-        switch (op)
+        if (GetV40ResultCapture(op) is { } capture)
         {
-            // Void results (no fields beyond status): capture nothing and stay in sync.
-            case NfsV4Op.Lookup:
-            case NfsV4Op.Putfh:
-            case NfsV4Op.PutRootFh:
-            case NfsV4Op.RestoreFh:
-            case NfsV4Op.SaveFh:
-            case NfsV4Op.SetClientIdConfirm:
-                break;
-            case NfsV4Op.Close:
-            case NfsV4Op.OpenConfirm:
-                CaptureStateId(writer, reader);
-                break;
-            case NfsV4Op.Commit:
-                // writeverf is a fixed 8-byte opaque with no length prefix.
-                CaptureFixedBytes(writer, reader, 8);
-                break;
-            case NfsV4Op.Clone:
-                break;
-            case NfsV4Op.Copy:
-                CaptureCopyResult(writer, reader);
-                break;
-            case NfsV4Op.Create:
-                // cinfo4 for the parent, then the created object's attribute bitmap.
-                CaptureChangeInfo(writer, reader);
-                CaptureBitmap(writer, reader);
-                break;
-            case NfsV4Op.GetAttr:
-                CaptureFattr(writer, reader);
-                break;
-            case NfsV4Op.GetFh:
-                CaptureOpaque(writer, reader);
-                break;
-            case NfsV4Op.Open:
-                CaptureOpenResult(writer, reader);
-                break;
-            case NfsV4Op.Read:
-                // eof flag, then the data as a length-prefixed opaque.
-                CaptureBool(writer, reader);
-                CaptureOpaque(writer, reader);
-                break;
-            case NfsV4Op.ReadDir:
-                CaptureReadDir(writer, reader);
-                break;
-            case NfsV4Op.Remove:
-                // cinfo4 for the parent directory.
-                CaptureChangeInfo(writer, reader);
-                break;
-            case NfsV4Op.Rename:
-                // Two cinfo4 values: source parent, then target parent.
-                CaptureChangeInfo(writer, reader);
-                CaptureChangeInfo(writer, reader);
-                break;
-            case NfsV4Op.SecInfo:
-                CaptureSecInfo(writer, reader);
-                break;
-            case NfsV4Op.SetClientId:
-                // clientid4 assigner, then the 8-byte non-opaque callback verifier.
-                CaptureULong(writer, reader);
-                CaptureFixedBytes(writer, reader, 8);
-                break;
-            // Only the internal, correlated session decoder expects SEQUENCE.
-            // Leave the standalone decoder and v4.0 request gate unchanged.
-            case NfsV4Op.Sequence when requestKnown:
-                CaptureFixedBytes(writer, reader, 16 + 5 * sizeof(uint));
-                break;
-            case NfsV4Op.Seek:
-                // eof flag, then the offset of the located hole/data boundary.
-                CaptureBool(writer, reader);
-                CaptureULong(writer, reader);
-                break;
-            case NfsV4Op.Write:
-                // count, committed stability level, and the 8-byte write verifier.
-                CaptureUInt(writer, reader);
-                CaptureUInt(writer, reader);
-                CaptureFixedBytes(writer, reader, 8);
-                break;
-            default:
-                // Only the final result can be left opaque; earlier ones must be sized to stay in sync.
-                if (!isLast)
-                    throw new NfsException($"Cannot decode non-final NFSv4 operation result payload for {op}.");
-                writer.Raw(reader.ReadRemainingBytes());
-                break;
+            capture(writer, reader);
+        }
+        else
+        {
+            // Higher-version layouts used by the standalone decoder and internal sessions
+            // do not enable these operations on the public v4.0 client.
+            switch (op)
+            {
+                case NfsV4Op.Clone:
+                    break;
+                case NfsV4Op.Copy:
+                    CaptureCopyResult(writer, reader);
+                    break;
+                case NfsV4Op.Sequence when requestKnown:
+                    CaptureFixedBytes(writer, reader, 16 + 5 * sizeof(uint));
+                    break;
+                case NfsV4Op.Seek:
+                    CaptureBool(writer, reader);
+                    CaptureULong(writer, reader);
+                    break;
+                default:
+                    // The standalone decoder can preserve opaque data only for the last result.
+                    if (!isLast)
+                        throw new NfsException($"Cannot decode non-final NFSv4 operation result payload for {op}.");
+                    writer.Raw(reader.ReadRemainingBytes());
+                    break;
+            }
         }
 
         return new XdrReader(writer.ToArray());
@@ -790,6 +761,7 @@ public sealed class NfsV4OperationResult
 {
     public NfsV4Op Op { get; set; }
     public uint Status { get; set; }
+    /// <summary>The operation result payload. Failed SETATTR results carry the attributes-set bitmap.</summary>
     public XdrReader? Data { get; set; }
 }
 // ReSharper restore PropertyCanBeMadeInitOnly.Global

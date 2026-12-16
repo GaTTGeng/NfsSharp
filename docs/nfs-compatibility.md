@@ -81,7 +81,7 @@ The high-level `NfsClient` remains NFSv3-only. The following evidence covers the
 
 **Implemented** means code exists, not that it can be called or is supported. Internal results do not remove a public gate. The NFSv3 Kerberos tests do not apply to any minor version of NFSv4.
 
-**Session gate.** Only minor version 0 is accepted. `ConnectAsync` rejects other minor versions before name resolution, port discovery or connection. On a v4.0 connection, `CompoundAsync` rejects a nonzero request minor version or any declared operation outside the [v4.0 request range](https://www.rfc-editor.org/rfc/rfc7530#section-15.2.4) (3–39) before sending any part of the call. It neither downgrades a request nor validates arbitrary raw argument bytes for the caller.
+**Session gate.** Only minor version 0 is accepted. `ConnectAsync` rejects other minor versions before name resolution, port discovery or connection. On a v4.0 connection, `CompoundAsync` rejects a nonzero request minor version or any declared operation outside the [implemented result layouts](#nfsv40-operation-evidence) before sending any part of the call. It neither downgrades a request nor validates arbitrary raw argument bytes for the caller.
 
 Enabling v4.1 or v4.2 requires complete [CREATE_SESSION channel negotiation](https://www.rfc-editor.org/rfc/rfc8881#section-18.36), session and slot state, [SEQUENCE](https://www.rfc-editor.org/rfc/rfc8881#section-18.46) on session-bound calls, wire tests and server interoperability evidence. Protocol model types alone do not provide a session.
 
@@ -104,7 +104,9 @@ Enabling v4.1 or v4.2 requires complete [CREATE_SESSION channel negotiation](htt
 
 ### NFSv4.0 operation evidence
 
-For the two MEM scenarios above, each of the 19 opcodes emitted by the v4.0 helpers returned `NFS4_OK` at least once on **each** server version, including OPEN_CONFIRM and PUTFH followed by READDIR. This was checked in the disposable servers' operation logs, not inferred from a successful connection. No operation in this set returned NOTSUPP. The 18 other request opcodes in the v4.0 range have no dedicated helpers or interoperability claim. A raw `CompoundAsync` request passing the version check is not evidence that its result can be decoded.
+For the two MEM scenarios above, each of the 19 opcodes emitted by the v4.0 helpers returned `NFS4_OK` at least once on **each** server version, including OPEN_CONFIRM and PUTFH followed by READDIR. This was checked in the disposable servers' operation logs, not inferred from a successful connection. No operation in this set returned NOTSUPP.
+
+On the current source tree, the raw `CompoundAsync` client accepts these v4.0 result layouts: ACCESS, CLOSE, COMMIT, CREATE, GETATTR, GETFH, LOOKUP, OPEN, OPEN_CONFIRM, PUTFH, PUTROOTFH, READ, READDIR, REMOVE, RENAME, RESTOREFH, SAVEFH, SECINFO, SETATTR, SETCLIENTID, SETCLIENTID_CONFIRM and WRITE. Everything else is rejected locally, even at the end of a COMPOUND. ACCESS and SETATTR have scripted result-layout coverage; SETATTR reports the original status and the returned attributes-set bitmap, even on failure. This is not an interoperability claim for raw workflows using ACCESS, RESTOREFH or SETATTR.
 
 The [integration scenarios](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs) exercise different parts of the table:
 
