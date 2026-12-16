@@ -8,7 +8,7 @@ namespace NfsSharp.Client;
 
 /// <summary>
 /// Direct NFSv4.0 client for the documented TCP/AUTH_SYS file and directory profile.
-/// Explicit NFSv4.1 metadata sessions are experimental. NFSv4.2 is not supported.
+/// Explicit NFSv4.1 sessions are experimental. NFSv4.2 is not supported.
 /// </summary>
 /// <remarks>Raw COMPOUND remains experimental. There is no automatic reconnect, replay, or lease recovery.</remarks>
 // Public methods expose the documented experimental client API to external consumers.
@@ -55,9 +55,9 @@ public sealed class NfsV4Client : IAsyncDisposable
             throw new NfsException($"Unsupported NFSv4 minor version: {minorVersion}.");
     }
 
-    /// <summary>Connect using AUTH_SYS. Set PortmapPort to zero for direct NFSv4.0 TCP port 2049.</summary>
+    /// <summary>Connect using AUTH_SYS. Set PortmapPort to zero for direct TCP port 2049.</summary>
     /// <remarks>
-    /// Minor version 1 currently permits only experimental metadata calls and requires explicit
+    /// Minor version 1 currently permits experimental direct helpers and requires explicit
     /// direct TCP port 2049. Other minor versions fail locally without a fallback.
     /// A positive <see cref="NfsClientOptions.CommandTimeout"/> bounds a v4.0 portmapper lookup.
     /// </remarks>
@@ -99,7 +99,13 @@ public sealed class NfsV4Client : IAsyncDisposable
                 var rpc = new RpcClient(client._nfs.Stream,
                     options with { MaxRetries = 0, MaxOutstandingRpcCallsPerConnection = 1 });
                 client._v41Rpc = rpc;
-                client._v41 = await NfsV41Session.OpenAsync(rpc, ct);
+                var session = await NfsV41Session.OpenAsync(rpc, ct);
+                client._v41 = session;
+                client._clientId = session.ClientId;
+                // Fresh client identity: signal that there is no state to reclaim before normal OPENs.
+                var fresh = await session.CompoundAsync("fresh-client", ct,
+                    (NfsV4Op.ReclaimComplete, w => w.Bool(false)));
+                EnsureCompoundOk(fresh, "RECLAIM_COMPLETE");
             }
             else
             {
@@ -130,7 +136,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         if (_minorVersion != 0)
-            throw new NfsException("Only GETATTR and READDIR helpers are available on experimental NFSv4.1 connections.");
+            throw new NfsException("Raw COMPOUND is not available on experimental NFSv4.1 connections.");
         RequireV40(request.MinorVersion);
         var tag = request.Tag;
         var operations = request.Operations;
@@ -202,7 +208,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         }
     }
 
-    private async Task<NfsV4CompoundResponse> MetadataCompoundAsync(NfsV4CompoundRequest request, CancellationToken ct)
+    private async Task<NfsV4CompoundResponse> HelperCompoundAsync(NfsV4CompoundRequest request, CancellationToken ct)
     {
         if (_minorVersion == 0)
             return await CompoundAsync(request, ct);
@@ -244,35 +250,38 @@ public sealed class NfsV4Client : IAsyncDisposable
             ops.Add(MakeLookupOp(part));
         ops.Add(MakeOp(NfsV4Op.GetAttr, FileAttributes.Encode));
 
-        var resp = await MetadataCompoundAsync(new NfsV4CompoundRequest { Tag = "getattr", Operations = ops }, ct);
+        var resp = await HelperCompoundAsync(new NfsV4CompoundRequest { Tag = "getattr", Operations = ops }, ct);
         EnsureCompoundOk(resp, "GETATTR");
 
         var attrResult = resp.Results[^1];
         return DecodeFattr(attrResult.Data!);
     }
 
-    /// <summary>PUTROOTFH + LOOKUP path, then READ.</summary>
+    /// <summary>PUTROOTFH + LOOKUP path, then READ. In v4.1 a single call can return fewer bytes than requested.</summary>
     public async Task<byte[]> ReadAsync(string path, ulong offset, uint count, CancellationToken ct)
     {
+        var requestCount = _v41 is { } session ? Math.Min(count, (uint)(session.MaxResultPayload - 256)) : count;
         var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
         foreach (var part in SplitPath(path))
             ops.Add(MakeLookupOp(part));
-        ops.Add(MakeReadOp(offset, count, NfsV4StateId.Anonymous));
+        ops.Add(MakeReadOp(offset, requestCount, NfsV4StateId.Anonymous));
 
-        var resp = await CompoundAsync(new NfsV4CompoundRequest { Tag = "read", Operations = ops }, ct);
+        var resp = await HelperCompoundAsync(new NfsV4CompoundRequest { Tag = "read", Operations = ops }, ct);
         EnsureCompoundOk(resp, "READ");
 
         var readResult = resp.Results[^1];
         var eof = readResult.Data!.Bool();
-        var data = readResult.Data.Opaque((int)Math.Min(count, RpcRecordStream.MaxRecordLength));
+        var data = readResult.Data.Opaque((int)Math.Min(requestCount, RpcRecordStream.MaxRecordLength));
         if (!eof && count != 0 && data.Length == 0)
             throw new NfsException("NFSv4 READ made no progress.");
         return data;
     }
 
-    /// <summary>PUTROOTFH + LOOKUP path, then WRITE.</summary>
+    /// <summary>PUTROOTFH + LOOKUP path, then WRITE. For v4.1 use <see cref="OpenWriteCloseAsync"/>.</summary>
     public async Task<int> WriteAsync(string path, ulong offset, ReadOnlyMemory<byte> data, NfsWriteStableHow stableHow, CancellationToken ct)
     {
+        if (_minorVersion == 1)
+            throw new NfsException("Use OpenWriteCloseAsync for writes on experimental NFSv4.1 connections.");
         ValidateWrite(data, stableHow);
         var stateId = NfsV4StateId.Anonymous;
         var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
@@ -304,18 +313,18 @@ public sealed class NfsV4Client : IAsyncDisposable
         return (int)count;
     }
 
-    /// <summary>V4.0 creates directories with CREATE and regular files with guarded OPEN.</summary>
+    /// <summary>Create a directory with CREATE or a regular file with guarded OPEN.</summary>
     public async Task CreateAsync(string dirPath, string name, NfsV4FType type, NfsSetAttributes? attributes, CancellationToken ct)
     {
         ValidateName(name);
-        if (_minorVersion == 0 && (type is not (NfsV4FType.Dir or NfsV4FType.Reg) ||
-            (attributes is not null && attributes != new NfsSetAttributes { Mode = attributes.Mode })))
-            throw new NfsException("NFSv4.0 CREATE supports only directories and regular files with optional mode.");
+        if (type is not (NfsV4FType.Dir or NfsV4FType.Reg) ||
+            (attributes is not null && attributes != new NfsSetAttributes { Mode = attributes.Mode }))
+            throw new NfsException("NFSv4 CREATE supports only directories and regular files with optional mode.");
 
         var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
         foreach (var part in SplitPath(dirPath))
             ops.Add(MakeLookupOp(part));
-        if (_minorVersion == 0 && type == NfsV4FType.Reg)
+        if (type == NfsV4FType.Reg)
         {
             ops.Add(MakeGuardedOpen(name, attributes?.Mode ?? 0x180));
             await WithOpenFileAsync(ops, null, ct);
@@ -323,7 +332,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         }
         ops.Add(MakeCreateOp(name, type, attributes));
 
-        var resp = await CompoundAsync(new NfsV4CompoundRequest { Tag = "create", Operations = ops }, ct);
+        var resp = await HelperCompoundAsync(new NfsV4CompoundRequest { Tag = "create", Operations = ops }, ct);
         EnsureCompoundOk(resp, "CREATE");
     }
 
@@ -336,7 +345,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         ValidateName(name);
         ops.Add(MakeRemoveOp(name));
 
-        var resp = await CompoundAsync(new NfsV4CompoundRequest { Tag = "remove", Operations = ops }, ct);
+        var resp = await HelperCompoundAsync(new NfsV4CompoundRequest { Tag = "remove", Operations = ops }, ct);
         EnsureCompoundOk(resp, "REMOVE");
     }
 
@@ -355,7 +364,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         ValidateName(toName);
         ops.Add(MakeRenameOp(fromName, toName));
 
-        var resp = await CompoundAsync(new NfsV4CompoundRequest { Tag = "rename", Operations = ops }, ct);
+        var resp = await HelperCompoundAsync(new NfsV4CompoundRequest { Tag = "rename", Operations = ops }, ct);
         EnsureCompoundOk(resp, "RENAME");
     }
 
@@ -370,7 +379,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         foreach (var part in SplitPath(path))
             ops.Add(MakeLookupOp(part));
         ops.Add(MakeOp(NfsV4Op.GetFh));
-        var resolved = await MetadataCompoundAsync(new NfsV4CompoundRequest { Tag = "readdir-handle", Operations = ops }, ct);
+        var resolved = await HelperCompoundAsync(new NfsV4CompoundRequest { Tag = "readdir-handle", Operations = ops }, ct);
         EnsureCompoundOk(resolved, "READDIR handle lookup");
         var handle = resolved.Results[^1].Data!.Opaque(128);
         if (handle.Length == 0)
@@ -385,7 +394,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         ulong cookie = 0;
         while (true)
         {
-            var response = await MetadataCompoundAsync(new NfsV4CompoundRequest
+            var response = await HelperCompoundAsync(new NfsV4CompoundRequest
             {
                 Tag = "readdir",
                 Operations = [put, MakeReadDirOp(cookie, verifier)]
@@ -418,11 +427,13 @@ public sealed class NfsV4Client : IAsyncDisposable
     public async Task<int> OpenWriteCloseAsync(string path, ulong offset, ReadOnlyMemory<byte> data, NfsWriteStableHow stableHow, CancellationToken ct)
     {
         ValidateWrite(data, stableHow);
+        if (_v41 is { } session && data.Length > session.MaxWritePayload)
+            throw new NfsException("NFSv4.1 write exceeds the negotiated request limit.");
         var ops = MakeParentLookupOps(path, out var name);
         ops.Add(MakeOpenOp(name, NfsV4OpenShareAccess.Write, NfsV4OpenShareDeny.None));
         return await WithOpenFileAsync(ops, async (put, state) =>
         {
-            var response = await CompoundAsync(new NfsV4CompoundRequest
+            var response = await HelperCompoundAsync(new NfsV4CompoundRequest
             {
                 Tag = "write-commit",
                 Operations = [put, MakeWriteOp(offset, data.ToArray(), stableHow, state), MakeCommitOp(offset, (uint)data.Length)]
@@ -436,10 +447,10 @@ public sealed class NfsV4Client : IAsyncDisposable
         Func<NfsV4Operation, NfsV4StateId, Task<int>>? write, CancellationToken ct)
     {
         ops.Add(MakeOp(NfsV4Op.GetFh));
-        var response = await CompoundAsync(new NfsV4CompoundRequest { Tag = "open", Operations = ops }, ct);
+        var response = await HelperCompoundAsync(new NfsV4CompoundRequest { Tag = "open", Operations = ops }, ct);
         // An error at GETFH means OPEN succeeded, but we cannot address that open.
         if (response.Status != 0 && response.Results.Count == ops.Count)
-            await DisconnectAsync();
+            await RetireConnectionAsync();
         EnsureCompoundOk(response, "OPEN");
 
         (NfsV4Operation put, NfsV4StateId state, uint sequence) opened;
@@ -450,7 +461,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         catch
         {
             // No usable confirmed stateid: let this unique client's lease expire.
-            await DisconnectAsync();
+            await RetireConnectionAsync();
             throw;
         }
 
@@ -469,7 +480,7 @@ public sealed class NfsV4Client : IAsyncDisposable
             {
                 using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                 var close = MakeOp(NfsV4Op.Close, w => { w.UInt(opened.sequence); opened.state.Encode(w); });
-                var closed = await CompoundAsync(new NfsV4CompoundRequest
+                var closed = await HelperCompoundAsync(new NfsV4CompoundRequest
                 {
                     Tag = "close", Operations = [opened.put, close]
                 }, cleanup.Token);
@@ -477,7 +488,7 @@ public sealed class NfsV4Client : IAsyncDisposable
             }
             catch
             {
-                await DisconnectAsync();
+                await RetireConnectionAsync();
                 if (completed) throw;
             }
         }
@@ -493,8 +504,11 @@ public sealed class NfsV4Client : IAsyncDisposable
         result.ULong();
         var flags = result.UInt();
         NfsV4Bitmap.Decode(result);
-        if (_minorVersion == 0 && result.UInt() != 0)
+        var delegation = result.UInt();
+        if (delegation != 0 && !(_minorVersion == 1 && delegation == 3)) // OPEN_DELEGATE_NONE_EXT
             throw new NfsException("Unexpected OPEN delegation: this client has no callback channel.");
+        if (_minorVersion == 1 && (flags & 2) != 0)
+            throw new NfsException("NFSv4.1 OPEN unexpectedly requires OPEN_CONFIRM.");
         var handle = response.Results[^1].Data!.Opaque(128);
         if (handle.Length == 0)
             throw new NfsException("Empty NFSv4 OPEN file handle.");
@@ -524,7 +538,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         var ops = MakeParentLookupOps(path, out var name);
         ops.Add(MakeOp(NfsV4Op.SecInfo, w => { w.Str(name); }));
 
-        var resp = await CompoundAsync(new NfsV4CompoundRequest { Tag = "secinfo", Operations = ops }, ct);
+        var resp = await HelperCompoundAsync(new NfsV4CompoundRequest { Tag = "secinfo", Operations = ops }, ct);
         EnsureCompoundOk(resp, "SECINFO");
 
         var secResult = resp.Results[^1];
@@ -724,7 +738,8 @@ public sealed class NfsV4Client : IAsyncDisposable
         MakeOp(NfsV4Op.Open, w =>
         {
             w.UInt(0); // seqid
-            w.UInt((uint)access);
+            const uint wantNoDelegation = 0x0400;
+            w.UInt((uint)access | (_minorVersion == 1 ? wantNoDelegation : 0));
             w.UInt((uint)deny);
             w.ULong(_clientId);
             w.Str($"owner-{_clientId}-{Interlocked.Increment(ref _nextOpenOwner) - 1}");
@@ -1071,6 +1086,8 @@ public sealed class NfsV4Client : IAsyncDisposable
             await DisconnectAsync();
         }
     }
+
+    private ValueTask RetireConnectionAsync() => _minorVersion == 1 ? DisconnectV41Async() : DisconnectAsync();
 
     private async ValueTask DisposeV41Async()
     {

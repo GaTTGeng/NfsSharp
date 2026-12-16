@@ -33,7 +33,7 @@ The second scenario uses a 1,024-byte READDIR limit and enough names to require 
 
 ## Internal NFSv4.1 metadata fixture
 
-The opt-in tests use a separate, read-only v4.1-only fixture on loopback TCP 2049. One exercises the internal preconnected-stream baseline; the other uses the experimental public direct metadata API. Reserve that port on a dedicated Linux host. Never point the tests at an existing export or run them against the v4.0 fixture.
+The opt-in tests use a disposable v4.1-only fixture on loopback TCP 2049. They exercise the internal preconnected-stream baseline and the experimental public direct helpers. Metadata cases keep using the read-only `/export`; a separate `/writable` export is only for temporary file and directory operations. Reserve the port on a dedicated Linux host. Never point the tests at an existing export or run them against the v4.0 fixture.
 
 From the repository root with Docker, Python 3 and the .NET 10 SDK:
 

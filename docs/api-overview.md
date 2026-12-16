@@ -18,11 +18,11 @@ The recommended entry point for applications is `NfsSharp.Client.NfsClient`, con
 | `NfsClientBuilder` | Fluent configuration for credentials, privileged source ports, timeouts, retry behavior, bounded RPC concurrency, transfer sizes, directory caching, TCP options, logging, and RPCSEC_GSS hooks. |
 | `NfsClient` | Stateful convenience facade for connect, export listing, mount, directory traversal, file I/O, metadata, links, mutations, and unmount. |
 | `NfsV3Client` | Direct NFSv3 mounted client for export-relative and file-handle-oriented operations. |
-| `NfsV4Client` | Direct NFSv4.0 helpers for the supported profile and experimental v4.1 direct metadata. Raw COMPOUND is v4.0 only and experimental; v4.2 is disabled. |
+| `NfsV4Client` | Direct NFSv4.0 helpers for the supported profile and experimental v4.1 direct helpers. Raw COMPOUND is v4.0 only and experimental; v4.2 is disabled. |
 
 The high-level facade remains NFSv3 over TCP. In the next release, the [NFSv4.0 direct profile](nfs-compatibility.md#supported-nfsv40-profile) covers the listed helpers with `PortmapPort = 0`, TCP 2049 and AUTH_SYS. After a lost connection, create a new client; the original one will not automatically reconnect, retry a mutation, or reclaim leases. The published 1.5.0 packages retain their experimental v4.0 designation.
 
-`ConnectAsync` rejects RPCSEC_GSS options before network access. For experimental v4.1 metadata only, specify minor version 1 and `PortmapPort = 0` with AUTH_SYS. `GetAttributesAsync` and `ReadDirAsync` are currently the only operation helpers available on that connection. `CompoundAsync` requires a v4.0 client and `NfsV4CompoundRequest.MinorVersion` set to `0`. Local rejections throw `NfsException` without a server status; v4.2 is unsupported.
+`ConnectAsync` rejects RPCSEC_GSS options before network access. For experimental v4.1, specify minor version 1 and `PortmapPort = 0` with AUTH_SYS. Use `OpenWriteCloseAsync` for v4.1 writes; the anonymous `WriteAsync` helper is rejected on that version. `CompoundAsync` requires a v4.0 client and `NfsV4CompoundRequest.MinorVersion` set to `0`. Local rejections throw `NfsException` without a server status; v4.2 is unsupported.
 
 For a `GetAttributesAsync` result, `NfsV4Fattr.HasAttribute(NfsV4Attr.Size)` reports whether that reply supplied the value. An omitted size and a returned size of zero both read as `Size == 0`; only the latter has the Size bit set. For a `ReadDirAsync` entry, the requested attributes are type and file ID, not size. Presence describes the reply, not the server's supported-attributes list.
 

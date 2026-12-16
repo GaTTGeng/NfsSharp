@@ -31,11 +31,11 @@ public sealed class NfsV41MetadataSessionTests
         public void Verify() => Assert.Equal(steps.Length, Calls);
     }
 
-    private static Exchange Call(uint op, Exchange body, uint status = 0, uint resultCount = 1) => (r, w) =>
+    private static Exchange Call(uint op, Exchange body, uint status = 0, uint resultCount = 1, uint requestCount = 0) => (r, w) =>
     {
         var tag = r.Str();
         Assert.Equal(1u, r.UInt());
-        Assert.Equal(op == 53 ? 4u : 1u, r.UInt());
+        Assert.Equal(requestCount == 0 ? (op == 53 ? 4u : 1u) : requestCount, r.UInt());
         Assert.Equal(op, r.UInt());
 
         w.UInt(status);
@@ -149,8 +149,8 @@ public sealed class NfsV41MetadataSessionTests
             (NfsV4Op.PutRootFh, null), (NfsV4Op.PutRootFh, null), (NfsV4Op.PutRootFh, null), (NfsV4Op.PutRootFh, null)));
         Assert.Contains("operation limit", tooMany.Message);
         var unsupported = await Assert.ThrowsAsync<NfsException>(() => session.CompoundAsync("unsupported",
-            CancellationToken.None, (NfsV4Op.Open, null)));
-        Assert.Contains("metadata session", unsupported.Message);
+            CancellationToken.None, (NfsV4Op.Lock, null)));
+        Assert.Contains("not available in this session", unsupported.Message);
         Assert.Equal(2, peer.Calls);
 
         var reply = await session.CompoundAsync("type", CancellationToken.None,
@@ -255,6 +255,35 @@ public sealed class NfsV41MetadataSessionTests
         var peer = new Peer();
         await Assert.ThrowsAsync<ArgumentException>(() =>
             NfsV41MetadataSession.ReadTypesAsync(peer, ["export", "extra/name"], CancellationToken.None));
+        peer.Verify();
+    }
+
+    [Fact]
+    public async Task FreshStateCompletionIsSequencedAndCachedBeforeFileState()
+    {
+        var complete = Call(53, (r, w) =>
+        {
+            Assert.Equal(Session, r.FixedBytes(16));
+            Assert.Equal(1u, r.UInt());
+            Assert.Equal(0u, r.UInt());
+            Assert.Equal(0u, r.UInt());
+            Assert.True(r.Bool());
+            Assert.Equal(58u, r.UInt()); // RECLAIM_COMPLETE
+            Assert.False(r.Bool()); // across the server, with nothing to reclaim
+            w.FixedBytes(Session);
+            w.UInt(1);
+            w.UInt(0); w.UInt(0); w.UInt(0); w.UInt(0);
+            w.UInt(58); w.UInt(0);
+        }, resultCount: 2, requestCount: 2);
+
+        var peer = new Peer(Register(), Create(), complete, Type(2, "export"), Destroy(), Release());
+        var session = await NfsV41Session.OpenAsync(peer, CancellationToken.None);
+        var result = await session.CompoundAsync("fresh", CancellationToken.None, (NfsV4Op.ReclaimComplete, w => w.Bool(false)));
+        Assert.Equal(NfsV4Op.ReclaimComplete, Assert.Single(result.Results).Op);
+        await session.CompoundAsync("type", CancellationToken.None,
+            (NfsV4Op.PutRootFh, null), (NfsV4Op.Lookup, w => w.Str("export")),
+            (NfsV4Op.GetAttr, w => NfsV4Bitmap.Of(NfsV4Attr.Type).Encode(w)));
+        await session.CloseAsync(CancellationToken.None);
         peer.Verify();
     }
 }

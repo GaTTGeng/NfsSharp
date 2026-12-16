@@ -408,7 +408,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - name: Exercise the internal v4.1 metadata session
+      - name: Exercise the v4.1 session and experimental file operations
         run: bash tests/integration/nfs-v41/run.sh
       - name: Upload NFSv4.1 metadata evidence
         if: always()
@@ -429,13 +429,15 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - name: Start the read-only loopback NFSv4.1 fixture
+      - name: Start the loopback NFSv4.1 fixture
         shell: bash
         run: |
           mkdir -p "$NFS_V41_RESULTS_DIR"
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v40/setup-kernel.sh v41-metadata \
             2>&1 | tee "$NFS_V41_RESULTS_DIR/setup.log"
-      - name: Exercise the internal v4.1 metadata session
+      - name: Exercise the v4.1 session and experimental file operations
+        env:
+          NFSSHARP_NFSV41_FILE_UID: '2001'
         run: bash tests/integration/nfs-v41/run-tests.sh "$NFS_V41_RESULTS_DIR"
       - name: Capture Linux kernel NFSv4.1 evidence
         if: always()

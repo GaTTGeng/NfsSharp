@@ -44,7 +44,7 @@ An implemented method without real-server verification remains partial or experi
 | RPCSEC_GSS and Kerberos | **Partial** | M4 |
 | [Direct NFSv4.0 helper profile](#supported-nfsv40-profile) | **Supported** | M5 |
 | Raw NFSv4.0 COMPOUND | **Experimental** | M5 |
-| NFSv4.1 | **Experimental** direct read-only metadata; other operations **Gated** | M5 |
+| NFSv4.1 | **Experimental** direct metadata and selected file helpers | M5 |
 | NFSv4.2 SEEK, ALLOCATE, DEALLOCATE, COPY, and CLONE | Unsupported; public calls **Gated** | M5 |
 | Multi-server interoperability matrix | **Partial** | M2/M7 |
 | IPv6 and additional transport support | **Research** | M7 |
@@ -77,7 +77,7 @@ The high-level `NfsClient` remains NFSv3-only. The following evidence covers spe
 | Minor version | Public behavior | Evidence and tracking |
 | --- | --- | --- |
 | [4.0](#supported-nfsv40-profile) | **Supported** for the listed helpers within the TCP/AUTH_SYS profile. Raw COMPOUND remains **Experimental**. | [Scripted peer](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs), [real Ubuntu kernel and Ganesha MEM jobs](../tests/integration/README.md#experimental-nfsv40-fixture), and [kernel service restart](../tests/NfsSharp.Tests/NfsV40KernelRestartTests.cs). [Operation baseline #111](https://github.com/GaTTGeng/NfsSharp/issues/111), [support evidence #114](https://github.com/GaTTGeng/NfsSharp/issues/114). |
-| [4.1](#nfsv41-session-operations) | **Experimental** direct `GetAttributesAsync` and `ReadDirAsync`; file data, mutation and raw COMPOUND **Gated**. | Metadata CI on Ganesha MEM and Linux kernel NFS (TCP/AUTH_SYS). [Session setup #92](https://github.com/GaTTGeng/NfsSharp/issues/92), [recovery #112](https://github.com/GaTTGeng/NfsSharp/issues/112). |
+| [4.1](#nfsv41-session-operations) | **Experimental** direct metadata, read, stateful write and selected namespace helpers; raw COMPOUND and advanced features **Gated**. | File and metadata CI on Ganesha MEM and Linux kernel NFS (TCP/AUTH_SYS). [Session setup #92](https://github.com/GaTTGeng/NfsSharp/issues/92), [recovery #112](https://github.com/GaTTGeng/NfsSharp/issues/112). |
 | [4.2](#nfsv42-advanced-operations) | Unsupported. The five public advanced helpers are **Gated**. | Local rejection and private argument fixtures only. [Per-operation validation #113](https://github.com/GaTTGeng/NfsSharp/issues/113). |
 
 **Implemented** means code exists, not that it can be called or is supported. Internal results do not remove a public gate. The NFSv3 Kerberos tests do not apply to any minor version of NFSv4.
@@ -150,7 +150,9 @@ The client sends one COMPOUND at a time and does not apply NFSv3 retries. A trun
 
 ### NFSv4.1 session operations
 
-The public experimental metadata path explicitly selects minor 1 with `PortmapPort = 0`. It manages an internal single forechannel slot and accepts only `GetAttributesAsync` and `ReadDirAsync`; raw requests and writes fail locally. The [protocol model](../src/NfsSharp.Protocol/NfsV4Types.cs) does not expose management of the live session. The [gate tests](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) cover a portmapper-discovered v4.1 connection, v4.2, conflicting raw request versions, and later opcodes on v4.0.
+The public experimental path explicitly selects minor 1 with `PortmapPort = 0`. It manages one forechannel slot. A freshly negotiated identity sends RECLAIM_COMPLETE with no state to reclaim before ordinary file use; it never recovers prior state. The public helpers cover metadata, directory listing, reads, stateful `OpenWriteCloseAsync`, guarded file/directory creation, and rename/removal within the export. Raw requests and anonymous `WriteAsync` fail locally. The [protocol model](../src/NfsSharp.Protocol/NfsV4Types.cs) does not expose management of the live session.
+
+The [writable fixture test](../tests/NfsSharp.Tests/NfsV41IntegrationTests.cs) checks new file creation and collision, write/commit/read-back, and file identity across a move and removal on both servers. OPEN requests no delegation, and WRITE/COMMIT/CLOSE use the negotiated session. These are experimental operation checks, not evidence of state reclaim or production authorization parity.
 
 The [internal metadata batch](../src/NfsSharp.Client/NfsV41MetadataSession.cs) uses a dedicated, already connected stream, not `NfsV4Client`. [Scripted RPC fixtures](../tests/NfsSharp.Tests/NfsV41MetadataSessionTests.cs) check the complete COMPOUND bodies, operation order, setup and slot numbers, a missing name, refusal and cleanup errors. The [server test](../tests/NfsSharp.Tests/NfsV41IntegrationTests.cs) runs on **NFS-Ganesha 4.3 MEM** and **Ubuntu 24.04 Linux kernel NFS**, each minor version 1 only, read-only, loopback TCP 2049, and AUTH_SYS UID/GID 65534. CI requires it to execute on Linux/.NET 10; the earlier Ganesha-only run used .NET 9 and TCP 20491. See the [fixtures and artifacts](../tests/integration/README.md#internal-nfsv41-metadata-fixture).
 
