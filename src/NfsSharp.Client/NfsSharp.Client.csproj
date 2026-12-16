@@ -3,7 +3,7 @@
   <PropertyGroup>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Description>Managed NFS client for .NET with a high-level NFSv3 API and direct NFSv4.0 TCP/AUTH_SYS helpers.</Description>
+    <Description>Managed NFS client for .NET with a high-level NFSv3 API and scoped direct NFSv4.0 and NFSv4.1 TCP/AUTH_SYS helpers.</Description>
   </PropertyGroup>
 
   <ItemGroup>

@@ -12,7 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- Define a [supported direct NFSv4.0 profile](docs/nfs-compatibility.md#supported-nfsv40-profile) for the documented helpers over TCP 2049 with AUTH_SYS. Verify the profile in CI against the Ubuntu Linux kernel server and the NFS-Ganesha MEM protocol fixture, including explicit reconnect and read-back after a kernel NFS service restart. Raw COMPOUND remains experimental, v4.1 remains internal and experimental, and v4.2 is unsupported. There is no automatic replay, lease reclaim or v4 Kerberos support.
+- Define a [supported direct NFSv4.0 profile](docs/nfs-compatibility.md#supported-nfsv40-profile) for the documented helpers over TCP 2049 with AUTH_SYS. Verify the profile in CI against the Ubuntu Linux kernel server and the NFS-Ganesha MEM protocol fixture, including explicit reconnect and read-back after a kernel NFS service restart. Raw v4.0 COMPOUND remains experimental.
+- Define a separate [supported direct NFSv4.1 profile](docs/nfs-compatibility.md#supported-nfsv41-profile) for metadata, directory listing, file creation, reads, stateful writes, rename, remove, and SECINFO over TCP/AUTH_SYS. One forechannel slot is managed by the client. After transport loss, create a new client and inspect possibly changed data before retrying. There is no automatic replay, session or lease reclaim, raw v4.1 COMPOUND, v4 Kerberos, or v4.2 support.
 - Limit raw `CompoundAsync` to operations with implemented result layouts, even in the final position. Raw SETATTR retains the server's failure status and attributes-set bitmap.
 
 ### Fixed

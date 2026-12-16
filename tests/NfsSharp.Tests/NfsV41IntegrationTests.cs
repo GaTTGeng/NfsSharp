@@ -41,7 +41,7 @@ public sealed class NfsV41IntegrationTests
 
     [NfsV41IntegrationFact]
     [Trait("Backend", "Shared")]
-    public async Task PublicExperimentalSessionReadsAttributesAndDirectoryWithoutFallingBack()
+    public async Task PublicDirectSessionReadsAttributesAndDirectoryWithoutFallingBack()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = deadline.Token;

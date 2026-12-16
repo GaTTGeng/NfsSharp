@@ -9,13 +9,13 @@
 
 NfsSharp is a managed NFS client SDK for .NET. It provides asynchronous APIs for discovering exports, mounting an export, browsing directories, reading and writing files, managing links and attributes, and querying file-system capabilities without invoking native NFS command-line tools.
 
-The high-level `NfsClient` facade supports NFSv3 over TCP. The next release adds a [supported direct NFSv4.0 profile](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv40-profile) for specified `NfsV4Client` helpers over TCP with AUTH_SYS. The published 1.5.0 packages still designate v4.0 experimental. This source tree also has distinct experimental v4.1 direct file and metadata helpers. v4.2 is rejected without falling back to another minor version.
+The high-level `NfsClient` facade supports NFSv3 over TCP. The next release has separate [NFSv4.0](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv40-profile) and [NFSv4.1](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv41-profile) support profiles for specified `NfsV4Client` helpers over TCP with AUTH_SYS. The published 1.5.0 packages still designate v4.0 experimental and do not enable public v4.1. v4.2 is rejected without falling back to another minor version.
 
 ## Packages
 
 | Package | Purpose |
 | --- | --- |
-| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | High-level NFSv3 client and direct client APIs for the documented NFSv4.0 TCP/AUTH_SYS profile. |
+| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | High-level NFSv3 client and direct helper APIs for the documented NFSv4.0 and NFSv4.1 TCP/AUTH_SYS profiles. |
 | [`NfsSharp.Protocol`](https://www.nuget.org/packages/NfsSharp.Protocol) | XDR primitives, NFSv3/NFSv4 models, status codes, and RPCSEC_GSS abstractions. |
 
 Most applications should install `NfsSharp.Client`; it brings in `NfsSharp.Protocol` transitively.
@@ -25,7 +25,7 @@ Version 1.5.0 fixes NFSv4.0 client registration, file creation, stateful writes 
 ## Requirements
 
 - .NET 10 (`net10.0`) for both packages. If your application still targets .NET 8 or 9, use version 1.5.0 until you can retarget it.
-- NFSv3 uses the NFS service, portmapper/rpcbind, and mountd over TCP. The supported NFSv4.0 profile instead connects directly to TCP 2049 on the server's v4 pseudo-root; it does not require mountd or rpcbind.
+- NFSv3 uses the NFS service, portmapper/rpcbind, and mountd over TCP. The supported NFSv4 profiles instead connect directly to TCP 2049 on the server's v4 pseudo-root; they do not require mountd or rpcbind.
 - Server permissions matching the configured AUTH_SYS identity.
 - Some NFSv3 servers require a privileged source port. The v4.0 profile is tested with an unprivileged source port and an export allowing it.
 
@@ -103,7 +103,7 @@ Console.WriteLine($"{attributes.Size} bytes");
 
 ## Supported Operations
 
-This list describes the NFSv3 surface. For v4.0, use the [direct client example](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/getting-started.md#use-the-direct-nfsv40-client) and [operation matrix](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#nfsv40-client-coverage).
+This list describes the NFSv3 surface. For v4.0 and v4.1, see the [direct client examples](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/getting-started.md#use-the-direct-nfsv40-client) and the [minor-version operation matrix](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#nfsv4-boundary).
 
 - Export discovery and mount/unmount.
 - Path lookup and attribute queries.
@@ -120,10 +120,10 @@ This list describes the NFSv3 surface. For v4.0, use the [direct client example]
 
 - NFSv3 over TCP is the primary supported protocol and the only protocol exposed by the high-level facade.
 - NFSv2 is not implemented.
-- NFSv4.0 supports a defined set of direct helpers with TCP/AUTH_SYS. CI tests Ubuntu 24.04 Linux kernel NFS and a Ganesha 4.3 MEM protocol fixture; the MEM results do not establish production Ganesha VFS permission parity. Raw COMPOUND is experimental. The v4.1 direct helpers remain experimental; v4.2 is unsupported.
-- NFSv4.0 has no automatic reconnect or replay, lease renewal or state reclaim, locks, delegations, callbacks, or RPCSEC_GSS. Connect a new client after transport loss and check any possibly applied write before retrying it.
+- NFSv4.0 and v4.1 support only the documented direct TCP/AUTH_SYS helpers. The server, operation and recovery evidence is listed separately for each version. Raw COMPOUND is v4.0-only and experimental. v4.2 is unsupported.
+- Neither v4 profile offers automatic reconnect or replay, lease renewal or state reclaim, locks, delegations, callbacks, or RPCSEC_GSS. Connect a new client after transport loss and check any possibly applied write before retrying it.
 - End-to-end behavior depends on the server's export policy, identity mapping, firewall, rpcbind, and mountd configuration.
-- CI runs v3 and v4.0 integration suites against Ganesha and Ubuntu Linux kernel NFS, with the explicit fixture boundaries in the compatibility matrix.
+- CI runs real-server integration suites with the fixture boundaries in the compatibility matrix.
 
 ## Documentation
 

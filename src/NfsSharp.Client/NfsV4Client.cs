@@ -7,11 +7,11 @@ using NfsSharp.Protocol;
 namespace NfsSharp.Client;
 
 /// <summary>
-/// Direct NFSv4.0 client for the documented TCP/AUTH_SYS file and directory profile.
-/// Explicit NFSv4.1 sessions are experimental. NFSv4.2 is not supported.
+/// Direct NFSv4 client for the documented v4.0 and v4.1 TCP/AUTH_SYS profiles.
+/// NFSv4.2 is not supported.
 /// </summary>
 /// <remarks>Raw COMPOUND remains experimental. There is no automatic reconnect, replay, or lease recovery.</remarks>
-// Public methods expose the documented experimental client API to external consumers.
+// Public methods expose the documented direct client API to external consumers.
 // ReSharper disable UnusedMember.Global
 public sealed class NfsV4Client : IAsyncDisposable
 {
@@ -50,15 +50,15 @@ public sealed class NfsV4Client : IAsyncDisposable
     private static void RequireV40(uint minorVersion)
     {
         if (minorVersion is 1 or 2)
-            throw new NfsException($"NFSv4.{minorVersion} sessions are not supported. Only NFSv4.0 is available.");
+            throw new NfsException($"NFSv4.{minorVersion} sessions are not supported by the raw COMPOUND API.");
         if (minorVersion != 0)
             throw new NfsException($"Unsupported NFSv4 minor version: {minorVersion}.");
     }
 
     /// <summary>Connect using AUTH_SYS. Set PortmapPort to zero for direct TCP port 2049.</summary>
     /// <remarks>
-    /// Minor version 1 currently permits experimental direct helpers and requires explicit
-    /// direct TCP port 2049. Other minor versions fail locally without a fallback.
+    /// Minor version 1 requires an explicit direct connection and manages one
+    /// session slot. Minor versions other than 0 and 1 fail locally without a fallback.
     /// A positive <see cref="NfsClientOptions.CommandTimeout"/> bounds a v4.0 portmapper lookup.
     /// </remarks>
     // ReSharper disable once MemberCanBePrivate.Global
@@ -70,13 +70,15 @@ public sealed class NfsV4Client : IAsyncDisposable
     {
         if (string.IsNullOrWhiteSpace(server))
             throw new NfsException("NFS server is empty.");
-        if (minorVersion != 1)
-            RequireV40(minorVersion);
+        if (minorVersion == 2)
+            throw new NfsException("NFSv4.2 sessions are not supported. The client does not fall back.");
+        if (minorVersion > 1)
+            throw new NfsException($"Unsupported NFSv4 minor version: {minorVersion}.");
 
         options ??= NfsClientOptions.Default;
         options.Validate(allowDirectNfs: true);
         if (minorVersion == 1 && options.PortmapPort != 0)
-            throw new NfsException("Experimental NFSv4.1 requires a direct connection: set PortmapPort to zero.");
+            throw new NfsException("NFSv4.1 requires a direct connection: set PortmapPort to zero.");
         if (options.GssMechanism is not null || options.GssMechanismFactory is not null)
             throw new NfsException("RPCSEC_GSS is not supported by this NFSv4 client.");
 
@@ -136,7 +138,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         if (_minorVersion != 0)
-            throw new NfsException("Raw COMPOUND is not available on experimental NFSv4.1 connections.");
+            throw new NfsException("Raw COMPOUND is not available on NFSv4.1 connections.");
         RequireV40(request.MinorVersion);
         var tag = request.Tag;
         var operations = request.Operations;
@@ -281,7 +283,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     public async Task<int> WriteAsync(string path, ulong offset, ReadOnlyMemory<byte> data, NfsWriteStableHow stableHow, CancellationToken ct)
     {
         if (_minorVersion == 1)
-            throw new NfsException("Use OpenWriteCloseAsync for writes on experimental NFSv4.1 connections.");
+            throw new NfsException("Use OpenWriteCloseAsync for writes on NFSv4.1 connections.");
         ValidateWrite(data, stableHow);
         var stateId = NfsV4StateId.Anonymous;
         var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };

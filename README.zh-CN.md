@@ -8,13 +8,13 @@
 
 NfsSharp 是一个面向 .NET 的托管 NFS 客户端 SDK。它提供异步 API，可用于发现导出目录、挂载导出、浏览目录、读写文件、管理链接和属性，以及查询文件系统能力，无需调用本机 NFS 命令行工具。
 
-高层 `NfsClient` 支持基于 TCP 的 NFSv3。下一版本将正式支持 `NfsV4Client` 的[指定 NFSv4.0 操作](docs/nfs-compatibility.md#supported-nfsv40-profile)，连接限定为 TCP 和 AUTH_SYS；已发布的 1.5.0 包中 v4.0 仍是实验功能。当前源码另提供实验性的 v4.1 文件与元数据直连；v4.2 仍不支持，不会自动降级。
+高层 `NfsClient` 支持基于 TCP 的 NFSv3。下一版本将分别正式支持 `NfsV4Client` 的 [NFSv4.0](docs/nfs-compatibility.md#supported-nfsv40-profile) 和 [NFSv4.1](docs/nfs-compatibility.md#supported-nfsv41-profile) 指定直连操作，连接限定为 TCP 和 AUTH_SYS。已发布的 1.5.0 包中 v4.0 仍是实验功能，公开 v4.1 尚未启用。v4.2 不支持，也不会自动降级。
 
 ## NuGet 包
 
 | 包 | 用途 |
 | --- | --- |
-| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | 高层 NFSv3 客户端，以及文档所列的 NFSv4.0 TCP/AUTH_SYS 直连 API。 |
+| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | 高层 NFSv3 客户端，以及文档所列的 NFSv4.0 和 NFSv4.1 TCP/AUTH_SYS 直连 API。 |
 | [`NfsSharp.Protocol`](https://www.nuget.org/packages/NfsSharp.Protocol) | XDR 基础类型、NFSv3/NFSv4 模型、状态码和 RPCSEC_GSS 抽象。 |
 
 大多数应用只需要安装 `NfsSharp.Client`，它会传递引用 `NfsSharp.Protocol`。
@@ -24,7 +24,7 @@ NfsSharp 是一个面向 .NET 的托管 NFS 客户端 SDK。它提供异步 API�
 ## 环境要求
 
 - 两个包均仅面向 .NET 10（`net10.0`）。仍以 .NET 8 或 9 为目标的应用可继续使用 1.5.0，迁移到 .NET 10 后再升级。
-- NFSv3 需要通过 TCP 访问 NFS、portmapper/rpcbind 和 mountd。v4.0 支持范围直接连接服务端的 TCP 2049，从 v4 逻辑根目录访问文件，不需要 mountd 或 rpcbind。
+- NFSv3 需要通过 TCP 访问 NFS、portmapper/rpcbind 和 mountd。两个 v4 支持范围均直连服务端的 TCP 2049，从 v4 逻辑根目录访问文件，不需要 mountd 或 rpcbind。
 - 服务端允许配置的 AUTH_SYS 用户身份访问。
 - 部分 NFSv3 服务端要求客户端使用特权源端口。v4.0 的验证范围是非特权源端口及允许该方式访问的导出。
 
@@ -93,10 +93,10 @@ await client.UnMountDeviceAsync();
 
 - 基于 TCP 的 NFSv3 是当前主要支持的协议，也是高层 facade 唯一暴露的协议。
 - 尚未实现 NFSv2。
-- v4.0 只正式支持文档列出的 TCP/AUTH_SYS 直连操作。CI 验证 Ubuntu 24.04 内核 NFS 和 Ganesha 4.3 MEM 协议夹具；MEM 不代表生产 Ganesha VFS 的权限行为。原始 COMPOUND 仍是实验功能，v4.1 直连尚属实验性，v4.2 不支持。
-- v4.0 不支持自动重连、写入重放、租约续期或状态恢复，也不支持锁、委托、回调和 RPCSEC_GSS。断连后须新建客户端，重试前先核实可能已经写入的数据。
+- v4.0 和 v4.1 仅正式支持文档列出的 TCP/AUTH_SYS 直连操作。服务端、操作和恢复证据按小版本分别列出。原始 COMPOUND 仅在 v4.0 提供且仍属实验功能，v4.2 不支持。
+- 两个 v4 支持范围均不含自动重连、写入重放、租约续期或状态恢复，也不含锁、委托、回调和 RPCSEC_GSS。断连后须新建客户端，重试前先核实可能已经写入的数据。
 - 端到端行为取决于服务端导出策略、身份映射、防火墙、rpcbind 和 mountd 配置。
-- CI 在 Ganesha 和 Ubuntu 内核 NFS 上运行 v3、v4.0 集成测试；具体环境和范围见兼容性矩阵。
+- CI 在实际服务端跑集成测试；具体夹具、环境和范围见兼容性矩阵。
 
 ## 文档
 

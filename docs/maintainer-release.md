@@ -90,7 +90,7 @@ gh release create $version --repo GaTTGeng/NfsSharp --title "NfsSharp $version" 
 
 For a normal tag-triggered release, the existing remote tag must point to the exact commit used by that run. For a manual `workflow_dispatch` release, this command creates and pushes the version tag at that exact commit if the tag is absent. It stops if an existing tag points elsewhere. Versions with a prerelease suffix such as `1.4.0-preview.1` are marked as prereleases on GitHub.
 
-Write release notes from the dated changelog section. Include an install command, a NuGet link for each package at the released version, concise user-facing highlights, and a link to the versioned `CHANGELOG.md`. When releasing the direct NFSv4.0 profile, name the supported TCP/AUTH_SYS helper scope and the exclusions in the [compatibility matrix](nfs-compatibility.md#supported-nfsv40-profile). Do not describe raw COMPOUND, public v4.1/v4.2, or v4 Kerberos as supported.
+Write release notes from the dated changelog section. Include an install command, a NuGet link for each package at the released version, concise user-facing highlights, and a link to the versioned `CHANGELOG.md`. When releasing the [NFSv4.0](nfs-compatibility.md#supported-nfsv40-profile) and [NFSv4.1](nfs-compatibility.md#supported-nfsv41-profile) profiles, describe their TCP/AUTH_SYS helpers and exclusions separately. Do not describe raw COMPOUND, automatic replay or reclaim, public v4.2, or v4 Kerberos as supported.
 
 Verify the page and every package asset:
 

@@ -1,6 +1,6 @@
 # Getting Started
 
-NfsSharp provides managed .NET APIs for NFSv3 export discovery, mounting, directory traversal, file I/O, metadata, and file-system capability queries without invoking native NFS command-line tools. The next release also covers selected direct NFSv4.0 operations on .NET 10.
+NfsSharp provides managed .NET APIs for NFSv3 export discovery, mounting, directory traversal, file I/O, metadata, and file-system capability queries without invoking native NFS command-line tools. The next release also covers selected direct NFSv4.0 and NFSv4.1 operations on .NET 10.
 
 ## Install
 
@@ -115,6 +115,37 @@ if (file.HasAttribute(NfsV4Attr.Size))
 ```
 
 After a transport failure, explicitly create a new client. If a mutation lost its reply, check the remote file or directory before deciding how to proceed. Neither the client nor this example replays a failed mutation.
+
+## Use the direct NFSv4.1 client
+
+This example uses the next release's [supported v4.1 profile](nfs-compatibility.md#supported-nfsv41-profile), which is not available in the published 1.5.0 packages. Connect with explicit minor version 1 and `PortmapPort = 0`. The client opens a direct TCP 2049 AUTH_SYS session with one slot, without mountd or rpcbind. Match the numeric identity to a permitted export user, and use a trusted network.
+
+```csharp
+using NfsSharp.Client;
+using NfsSharp.Protocol;
+
+using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+var options = new NfsClientOptions
+{
+    PortmapPort = 0,
+    UserId = 1000,
+    GroupId = 1000,
+    UsePrivilegedSourcePort = false,
+    CommandTimeout = TimeSpan.FromSeconds(10)
+};
+
+await using var client = await NfsV4Client.ConnectAsync(
+    "nfs.example.internal", minorVersion: 1, options, timeout.Token);
+
+var file = await client.GetAttributesAsync("/export/report.txt", timeout.Token);
+if (file.HasAttribute(NfsV4Attr.Size))
+    Console.WriteLine($"{file.Size} bytes");
+
+var firstBytes = await client.ReadAsync("/export/report.txt", offset: 0, count: 4096, timeout.Token);
+Console.WriteLine($"Read {firstBytes.Length} bytes.");
+```
+
+For an existing regular file, use `OpenWriteCloseAsync` with `NfsWriteStableHow.FileSync` and inspect the returned count. The anonymous `WriteAsync` helper is not available on v4.1. After connection loss create a new client; if a mutation might have succeeded, inspect the destination before deciding to retry. A new client does not reclaim the old state.
 
 ## Inspect write and commit results
 
