@@ -25,7 +25,7 @@ The experimental `NfsV4Client` currently sends AUTH_SYS only. `ConnectAsync` rej
 
 For `GetAttributesAsync` and each `ReadDirAsync` entry, `NfsV4Fattr.HasAttribute(NfsV4Attr.Size)` (or another attribute number) checks whether that specific reply supplied the value. For example, an omitted size and a returned size of zero both read as `Size == 0`; only the latter has the Size bit set. This is not the server's supported-attributes list.
 
-`NfsV4SessionInfo` is a protocol model only. No public client creates a v4.1 session. On a v4.0 connection, `CompoundAsync` rejects declared opcodes outside 3–39. The [five v4.2 helpers](nfs-compatibility.md#nfsv42-advanced-operations) also throw `NfsException` locally, without sending an RPC.
+`NfsV4SessionInfo` is a protocol model only. No public client creates a v4.1 session. On a v4.0 connection, `CompoundAsync` accepts only operations with a [defined result layout](nfs-compatibility.md#nfsv40-operation-evidence), including in the final position. It returns the original status, and a failed raw SETATTR still carries its returned attributes-set bitmap in `Data`. The [five v4.2 helpers](nfs-compatibility.md#nfsv42-advanced-operations) also throw `NfsException` locally, without sending an RPC.
 
 NFSv3 transient transport retries are conservative: automatic reconnect/retry is limited to retry-safe discovery, mount negotiation, read-only NFS procedures, and `COMMIT`. Mutating procedures such as `SETATTR`, `WRITE`, `CREATE`, `REMOVE`, `RENAME`, and link creation surface the transport failure to the caller instead of being replayed automatically.
 

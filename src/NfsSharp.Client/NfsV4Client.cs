@@ -102,7 +102,10 @@ public sealed class NfsV4Client : IAsyncDisposable
         ConnectAsync(server, 0, null, ct);
 
     /// <summary>Execute a v4.0 COMPOUND request. Results are positional and match the request operations.</summary>
-    /// <remarks>Set MinorVersion to zero. A later minor version or opcode is rejected before sending the request.</remarks>
+    /// <remarks>
+    /// Set MinorVersion to zero. A later minor version or an operation without a supported result
+    /// layout is rejected before sending the request, even in the final position.
+    /// </remarks>
     // ReSharper disable once MemberCanBePrivate.Global
     public async Task<NfsV4CompoundResponse> CompoundAsync(NfsV4CompoundRequest request, CancellationToken ct)
     {
@@ -125,6 +128,8 @@ public sealed class NfsV4Client : IAsyncDisposable
             // RFC 7531: v4.0 request opcodes run from ACCESS (3) to RELEASE_LOCKOWNER (39).
             if ((uint)code < (uint)NfsV4Op.Access || (uint)code > (uint)NfsV4Op.ReleaseLockOwner)
                 throw new NfsException($"NFSv4.0 COMPOUND op[{i}] {code} is not a v4.0 request operation.");
+            if (!NfsV4CompoundResponse.CanDecodeV40Result(code))
+                throw new NfsException($"NFSv4.0 COMPOUND op[{i}] {code} has no supported result layout.");
             expected[i] = code;
             arguments[i] = operation.Args;
         }
