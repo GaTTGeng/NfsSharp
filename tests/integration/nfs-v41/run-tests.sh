@@ -2,7 +2,8 @@
 set -euo pipefail
 
 results=${1:?expected a new directory for the NFSv4.1 results}
-case "${2:-}" in
+mode=${2:-}
+case "$mode" in
     ganesha-mem)
         backend=GaneshaMem
         label='NFSv4.1 Ganesha MEM protocol smoke tests'
@@ -13,8 +14,27 @@ case "${2:-}" in
         label='NFSv4.1 Linux kernel file and metadata tests'
         file_test='LinuxFilesystemReadsWrittenBytesBeforeAndAfterRename'
         ;;
-    *) echo "Specify ganesha-mem or linux-kernel." >&2; exit 1 ;;
+    kernel-reliability)
+        label='NFSv4.1 Linux permissions and restart'
+        ;;
+    *) echo "Specify ganesha-mem, linux-kernel, or kernel-reliability." >&2; exit 1 ;;
 esac
+if [[ "$mode" == kernel-reliability ]]; then
+    export NFSSHARP_RUN_NFSV41_KERNEL_RELIABILITY=1
+    filter='Category=NfsV41KernelReliability'
+    expected=(
+        'NfsSharp.Tests.NfsV41KernelReliabilityTests.FileModeDeniesAnotherUnprivilegedIdentity'
+        'NfsSharp.Tests.NfsV41KernelReliabilityTests.NewSessionReadsCommittedDataAfterRestartWithoutReusingTheOldSession'
+    )
+else
+    export NFSSHARP_RUN_NFSV41_INTEGRATION=1
+    filter="Category=NfsV41Integration&(Backend=Shared|Backend=$backend)"
+    expected=(
+        'NfsSharp.Tests.NfsV41IntegrationTests.ReadsMetadataAcrossMissingNameThenReleasesSessionAndClient'
+        'NfsSharp.Tests.NfsV41IntegrationTests.PublicExperimentalSessionReadsAttributesAndDirectoryWithoutFallingBack'
+        "NfsSharp.Tests.NfsV41IntegrationTests.$file_test"
+    )
+fi
 cd "$(dirname "$0")/../../.."
 mkdir -p -- "$results"
 results=$(realpath -- "$results")
@@ -24,13 +44,10 @@ if [[ -e "$results/nfsv41.trx" || -L "$results/nfsv41.trx" ]]; then
 fi
 
 status=0
-NFSSHARP_RUN_NFSV41_INTEGRATION=1 dotnet test tests/NfsSharp.Tests/NfsSharp.Tests.csproj \
-    --configuration Release --filter "Category=NfsV41Integration&(Backend=Shared|Backend=$backend)" \
+dotnet test tests/NfsSharp.Tests/NfsSharp.Tests.csproj \
+    --configuration Release --filter "$filter" \
     --logger 'trx;LogFileName=nfsv41.trx' --results-directory "$results" \
     2>&1 | tee "$results/test.log" || status=$?
-python3 tests/integration/require-trx.py "$label" "$results/nfsv41.trx" \
-    'NfsSharp.Tests.NfsV41IntegrationTests.ReadsMetadataAcrossMissingNameThenReleasesSessionAndClient' \
-    'NfsSharp.Tests.NfsV41IntegrationTests.PublicExperimentalSessionReadsAttributesAndDirectoryWithoutFallingBack' \
-    "NfsSharp.Tests.NfsV41IntegrationTests.$file_test" \
+python3 tests/integration/require-trx.py "$label" "$results/nfsv41.trx" "${expected[@]}" \
     | tee "$results/summary.txt"
 exit "$status"

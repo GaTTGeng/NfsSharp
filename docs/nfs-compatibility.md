@@ -154,6 +154,8 @@ The public experimental path explicitly selects minor 1 with `PortmapPort = 0`. 
 
 The [writable fixture tests](../tests/NfsSharp.Tests/NfsV41IntegrationTests.cs) check new file creation and collision, OPEN/WRITE/COMMIT/CLOSE, and file identity across a move and removal. Only Linux kernel NFS checks exact bytes written to a filesystem before and after rename. Ganesha FSAL_MEM returns synthetic READ contents; its routine checks protocol, not stored data, durability, or production access control. OPEN requests no delegation. These tests do not exercise state reclaim.
 
+The Linux filesystem fixture also checks that a different unprivileged AUTH_SYS identity cannot read a mode-`0600` file, and that an explicitly new client reads the same committed bytes and file ID after a service restart. The original connection fails and stays unusable. This is not automatic recovery of a session, open, lock or delegation.
+
 The [internal metadata batch](../src/NfsSharp.Client/NfsV41MetadataSession.cs) uses a dedicated, already connected stream, not `NfsV4Client`. [Scripted RPC fixtures](../tests/NfsSharp.Tests/NfsV41MetadataSessionTests.cs) check the complete COMPOUND bodies, operation order, setup and slot numbers, a missing name, refusal and cleanup errors. The [server test](../tests/NfsSharp.Tests/NfsV41IntegrationTests.cs) runs on **NFS-Ganesha 4.3 MEM** and **Ubuntu 24.04 Linux kernel NFS**, each minor version 1 only, read-only, loopback TCP 2049, and AUTH_SYS UID/GID 65534. CI requires it to execute on Linux/.NET 10; the earlier Ganesha-only run used .NET 9 and TCP 20491. See the [fixtures and artifacts](../tests/integration/README.md#internal-nfsv41-metadata-fixture).
 
 | Operation | Internal evidence on that server | Limits |
@@ -175,6 +177,8 @@ Separate offer checks reject increased sizes or depth and changed backchannel op
 #### NFSv4.1 slot policy (local tests only)
 
 The session used by the public client applies a [single-slot policy](../src/NfsSharp.Client/NfsV41SingleSlot.cs). [Deterministic unit tests](../tests/NfsSharp.Tests/NfsV41SingleSlotTests.cs) use synthetic completions to verify that policy, not RPCs. They do not verify a server, transport, authentication mode, session creation, reconnect or exactly-once execution.
+
+Callers queue for slot zero. Cancellation while waiting does not consume a sequence number. A matched SEQUENCE success consumes its sequence number even if a following operation fails. A SEQUENCE error, missing reply, or cancellation during dispatch retires the session. The client sends no automatic retry, even for a read. [Session RPC tests](../tests/NfsSharp.Tests/NfsV41MetadataSessionTests.cs) verify that a WRITE/COMMIT with no reply is sent only once and later calls cannot reuse the slot. This does not tell callers whether the server executed that write. Connect a new client and inspect any potentially changed data before retrying a mutation.
 
 Slot 0 has one owner at a time. Its first sequence ID is 1; a matching successful SEQUENCE advances it modulo 2³², even if a later operation in the COMPOUND failed. See [RFC 8881 §2.10.6.1](https://www.rfc-editor.org/rfc/rfc8881#section-2.10.6.1) and [§18.46](https://www.rfc-editor.org/rfc/rfc8881#section-18.46). The local policy is deliberately conservative:
 
