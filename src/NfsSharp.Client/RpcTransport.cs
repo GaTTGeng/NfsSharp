@@ -145,9 +145,19 @@ internal sealed class RpcTransport
     }
 }
 
-/// <summary>One TCP connection multiplexing outstanding CALLs and demultiplexing REPLYs by XID.</summary>
+/// <summary>One TCP connection multiplexing forward replies and an optional reverse call handler.</summary>
 internal sealed class RpcConnection : IAsyncDisposable
 {
+    private const uint RpcCall = 0;
+    private const uint RpcReply = 1;
+    private const int DirectionHeaderBytes = 2 * sizeof(uint);
+    private const int MinimumCallBytes = 10 * sizeof(uint);
+    private const int MinimumReplyBytes = 5 * sizeof(uint);
+    private static readonly TimeSpan MaxCallbackReplyTime = TimeSpan.FromSeconds(10);
+
+    private sealed record CallbackHandler(Func<ReadOnlyMemory<byte>, byte[]> Handle,
+        int MaxCallBytes, int MaxReplyBytes);
+
     private readonly Socket? _socket;
     private readonly ILogger? _logger;
     private readonly SemaphoreSlim _inFlightLimit;
@@ -158,6 +168,7 @@ internal sealed class RpcConnection : IAsyncDisposable
     // ReSharper disable once ChangeFieldTypeToSystemThreadingLock
     private readonly object _receiveSync = new();
     private Task? _receiveLoop;
+    private CallbackHandler? _callbackHandler;
     private Exception? _failure;
     private int _disposed;
     private int _pendingCallCount;
@@ -203,6 +214,24 @@ internal sealed class RpcConnection : IAsyncDisposable
 
     internal Task WaitForCallSlotAsync(CancellationToken ct) => _inFlightLimit.WaitAsync(ct);
     internal void ReleaseCallSlot() => _inFlightLimit.Release();
+
+    /// <summary>Install a bounded CALL handler on this connection generation only.</summary>
+    /// <remarks>The handler validates the RPC and procedure, runs inline, and must not block or issue RPCs.</remarks>
+    internal void EnableCallbackHandler(Func<ReadOnlyMemory<byte>, byte[]> handler,
+        int maxCallRecordBytes, int maxReplyRecordBytes)
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        if (maxCallRecordBytes is < MinimumCallBytes or > RpcRecordStream.MaxRecordLength)
+            throw new ArgumentOutOfRangeException(nameof(maxCallRecordBytes));
+        if (maxReplyRecordBytes is < MinimumReplyBytes or > RpcRecordStream.MaxRecordLength)
+            throw new ArgumentOutOfRangeException(nameof(maxReplyRecordBytes));
+        if (!IsHealthy)
+            throw Failure ?? new NfsException($"RPC connection generation {Generation} is closed.");
+
+        var configuration = new CallbackHandler(handler, maxCallRecordBytes, maxReplyRecordBytes);
+        if (Interlocked.CompareExchange(ref _callbackHandler, configuration, null) is not null)
+            throw new InvalidOperationException("This RPC connection already has a callback handler.");
+    }
 
     /// <summary>Register a waiter for <paramref name="xid"/>; false means the XID is already in flight.</summary>
     internal bool TryRegister(uint xid, out TaskCompletionSource<byte[]> pending)
@@ -324,7 +353,7 @@ internal sealed class RpcConnection : IAsyncDisposable
         }
     }
 
-    /// <summary>Read REPLY records and complete the waiter whose XID matches.</summary>
+    /// <summary>Route REPLY records to their waiters and CALL records only to a configured handler.</summary>
     private async Task ReceiveLoopAsync()
     {
         try
@@ -339,8 +368,25 @@ internal sealed class RpcConnection : IAsyncDisposable
                 if (record.Length < sizeof(uint))
                     throw new NfsException($"RPC reply on connection generation {Generation} is missing its XID.");
 
-                // The first word of every REPLY is the CALL's XID (RFC 5531).
                 var xid = BinaryPrimitives.ReadUInt32BigEndian(record);
+                if (Volatile.Read(ref _callbackHandler) is { } callback)
+                {
+                    if (record.Length < DirectionHeaderBytes)
+                        throw new NfsException($"RPC record on connection generation {Generation} has an incomplete header.");
+
+                    // The directional XID spaces are independent (RFC 5531).
+                    var direction = BinaryPrimitives.ReadUInt32BigEndian(record.AsSpan(sizeof(uint)));
+                    if (direction == RpcCall)
+                    {
+                        await ReplyToCallbackAsync(callback, xid, record);
+                        continue;
+                    }
+                    if (direction != RpcReply)
+                        throw new NfsException($"RPC record on connection generation {Generation} has an unknown message type.");
+                }
+
+                // Without a backchannel the existing reply parser still validates the
+                // entire envelope, including the failure path owned by RPCSEC_GSS.
                 if (_pendingCalls.TryRemove(xid, out var pending))
                 {
                     // Claiming the waiter here also owns the pending-count decrement.
@@ -366,6 +412,44 @@ internal sealed class RpcConnection : IAsyncDisposable
             // Any receive error poisons the shared stream: fail every in-flight call so callers reconnect.
             FailConnection(new NfsException(
                 $"RPC receive failed on connection generation {Generation}.", ex));
+        }
+    }
+
+    private async Task ReplyToCallbackAsync(CallbackHandler callback, uint xid, byte[] record)
+    {
+        _lifetime.Token.ThrowIfCancellationRequested();
+        if (record.Length < MinimumCallBytes || record.Length > callback.MaxCallBytes)
+            throw new NfsException("RPC callback request is outside its record bounds.");
+
+        var reply = callback.Handle(record);
+        if (reply is null || reply.Length < MinimumReplyBytes || reply.Length > callback.MaxReplyBytes ||
+            BinaryPrimitives.ReadUInt32BigEndian(reply) != xid ||
+            BinaryPrimitives.ReadUInt32BigEndian(reply.AsSpan(sizeof(uint))) != RpcReply)
+            throw new NfsException("RPC callback handler returned an invalid reply envelope.");
+
+        // The reply uses the same writer as forward CALLs, including the connection
+        // lifetime token. Time out even if another writer holds the lock.
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var timeout = _recordCompletionTimeout > TimeSpan.Zero && _recordCompletionTimeout < MaxCallbackReplyTime
+            ? _recordCompletionTimeout
+            : MaxCallbackReplyTime;
+        deadline.CancelAfter(timeout);
+        try
+        {
+            await _sendLock.WaitAsync(deadline.Token);
+            try
+            {
+                deadline.Token.ThrowIfCancellationRequested();
+                await RpcTransport.SendRecordAsync(Stream, reply, deadline.Token);
+            }
+            finally
+            {
+                _sendLock.Release();
+            }
+        }
+        catch (OperationCanceledException ex) when (deadline.IsCancellationRequested && !_lifetime.IsCancellationRequested)
+        {
+            throw new NfsException("RPC callback reply timed out.", ex);
         }
     }
 

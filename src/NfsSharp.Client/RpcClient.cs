@@ -266,6 +266,26 @@ internal sealed class RpcClient : IRpcCallClient, IAsyncDisposable
             dataGssProcedure: null)).Reply;
     }
 
+    /// <summary>Attach an AUTH_SYS callback handler to the current connection only, without reconnecting.</summary>
+    internal void EnableCallbackHandler(Func<ReadOnlyMemory<byte>, byte[]> handler,
+        int maxCallRecordBytes, int maxReplyRecordBytes)
+    {
+        if (_options.GssMechanism is not null || _options.GssMechanismFactory is not null ||
+            _options.RequiresLinuxGssMechanism || _gssSession.RequiresGss)
+            throw new NfsException("An RPC callback handler is available only for AUTH_SYS.");
+
+        var connection = Volatile.Read(ref _activeConnection);
+        if (Volatile.Read(ref _stopping) != 0 || connection is null)
+            throw new NfsException("NFS connection is not established.");
+        connection.EnableCallbackHandler(handler, maxCallRecordBytes, maxReplyRecordBytes);
+
+        // Connection replacement may race this setup, but the handler belongs to
+        // the observed generation and is never installed on another connection.
+        if (!ReferenceEquals(connection, Volatile.Read(ref _activeConnection)) || !connection.IsHealthy ||
+            Volatile.Read(ref _stopping) != 0)
+            throw new NfsException("The RPC connection changed while enabling callbacks.");
+    }
+
     internal async ValueTask DisposeActiveConnectionForTestingAsync() =>
         await RequireActiveConnection().DisposeAsync();
 
