@@ -120,11 +120,11 @@ internal sealed partial class NfsV41Session
 
     internal Task<NfsV4CompoundResponse> CompoundAsync(string tag, CancellationToken ct,
         params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations) =>
-        CompoundCoreAsync(tag, ct, null, null, operations);
+        CompoundCoreAsync(tag, ct, null, null, null, operations);
 
     private async Task<NfsV4CompoundResponse> CompoundCoreAsync(string tag, CancellationToken ct,
         Action<NfsV41SingleSlot.Request>? beforeDispatch, Action<NfsV4CompoundResponse>? afterReply,
-        params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations)
+        Action? checkWhileOwningSlot, params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations)
     {
         ct.ThrowIfCancellationRequested();
         tag = PrepareTag(tag, _minorVersion);
@@ -138,7 +138,9 @@ internal sealed partial class NfsV41Session
         for (var i = 0; i < operations.Length; i++)
         {
             var (op, encode) = operations[i];
-            if (!IsSupportedOperation(op))
+            if (!IsSupportedOperation(op) &&
+                !(_minorVersion == 2 && _backchannel is not null && checkWhileOwningSlot is not null &&
+                  op is (NfsV4Op.OffloadStatus or NfsV4Op.OffloadCancel)))
                 throw new NfsException($"NFSv4.{_minorVersion} operation {op} is not available in this session.");
             cacheReply |= NeedsCachedReply(op);
             expected[i + 1] = op;
@@ -157,6 +159,10 @@ internal sealed partial class NfsV41Session
         {
             if (_closed || Volatile.Read(ref _asyncCopyRetired) != 0)
                 throw new NfsException($"NFSv4.{_minorVersion} session is closed.");
+            ct.ThrowIfCancellationRequested();
+            if (checkWhileOwningSlot is not null && _slot.IsRetired)
+                throw new NfsException($"NFSv4.{_minorVersion} slot is retired.");
+            checkWhileOwningSlot?.Invoke();
             var reply = await _slot.ExecuteOnceAsync(DispatchAsync, ct);
             afterReply?.Invoke(reply);
             return reply;
@@ -233,7 +239,7 @@ internal sealed partial class NfsV41Session
         op is NfsV4Op.ReclaimComplete or NfsV4Op.Create or NfsV4Op.Open or NfsV4Op.Write or
             NfsV4Op.Commit or NfsV4Op.Close or NfsV4Op.Remove or NfsV4Op.Rename or NfsV4Op.Allocate or
             NfsV4Op.Deallocate or NfsV4Op.Copy or NfsV4Op.Clone or
-            NfsV4Op.Lock or NfsV4Op.Locku or NfsV4Op.FreeStateId or NfsV4Op.SetAttr;
+            NfsV4Op.Lock or NfsV4Op.Locku or NfsV4Op.FreeStateId or NfsV4Op.SetAttr or NfsV4Op.OffloadCancel;
 
     // RFC 8881 §18.35. Use an independent owner and verifier, not a persistent
     // machine identity. Never adopt or tear down a previously confirmed owner.

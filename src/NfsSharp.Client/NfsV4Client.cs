@@ -1007,7 +1007,12 @@ public sealed class NfsV4Client : IAsyncDisposable
     // Only a private client borrowed from an already negotiated callback session
     // can reach this path. The public synchronous CopyAsync remains unchanged.
     internal Task<ulong> CopyWithOffloadAsync(string sourcePath, ulong sourceOffset,
-        string destinationPath, ulong destinationOffset, ulong count, CancellationToken ct)
+        string destinationPath, ulong destinationOffset, ulong count, CancellationToken ct) =>
+        CopyWithOffloadCoreAsync(sourcePath, sourceOffset, destinationPath, destinationOffset, count, ct, null);
+
+    private Task<ulong> CopyWithOffloadCoreAsync(string sourcePath, ulong sourceOffset,
+        string destinationPath, ulong destinationOffset, ulong count, CancellationToken ct,
+        NfsV42OffloadControlMailbox? controls)
     {
         NfsV41Session.ValidatePrivateAsyncCopyRange(sourceOffset, destinationOffset, count);
         if (_v41 is not { HasPrivateCopyBackchannel: true } session)
@@ -1015,7 +1020,24 @@ public sealed class NfsV4Client : IAsyncDisposable
 
         return WithCopyFilesAsync(sourcePath, sourceOffset, destinationPath, destinationOffset, count,
             (source, destination, range) => session.CopyWithOffloadAsync(
-                new XdrReader(source.Args!).Opaque(128), new XdrReader(destination.Args!).Opaque(128), range, ct), ct);
+                new XdrReader(source.Args!).Opaque(128), new XdrReader(destination.Args!).Opaque(128), range, ct, controls), ct);
+    }
+
+    internal NfsV42PrivateControlledCopy StartPrivateControlledCopy(string sourcePath, ulong sourceOffset,
+        string destinationPath, ulong destinationOffset, ulong count, CancellationToken ct)
+    {
+        var controls = new NfsV42OffloadControlMailbox();
+        return new(RunAsync(), controls.Ready);
+
+        async Task<ulong> RunAsync()
+        {
+            try
+            {
+                return await CopyWithOffloadCoreAsync(sourcePath, sourceOffset, destinationPath, destinationOffset,
+                    count, ct, controls);
+            }
+            finally { controls.Finish(); }
+        }
     }
 
     /// <summary>Clone all source bytes to an existing destination file (experimental v4.2).</summary>

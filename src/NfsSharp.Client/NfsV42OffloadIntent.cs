@@ -7,7 +7,7 @@ internal readonly record struct NfsV42OffloadInitiator(
 
 internal enum NfsV42OffloadDisposition
 {
-    Buffered, Bound, Active, Completed, Closed, Rejected
+    Buffered, Bound, Active, TerminalReported, Completed, Closed, Rejected
 }
 
 internal enum NfsV42OffloadEnd { Reported, Canceled, InvalidCorrelation, Abandoned }
@@ -34,6 +34,7 @@ internal sealed class NfsV42OffloadIntent
     private bool _cancelRequested;
     private bool _cancelReplySeen;
     private ulong? _latestActiveCount;
+    private uint? _terminalStatus;
 
     internal NfsV42OffloadIntent(NfsV42OffloadInitiator start, ReadOnlySpan<byte> destination,
         ulong requested, ulong maximumRequested)
@@ -111,19 +112,39 @@ internal sealed class NfsV42OffloadIntent
             if (_completion.Task.IsCompleted) return NfsV42OffloadDisposition.Closed;
             if (!MatchesBound(session, destination, stateId) || status.Count > _requested)
                 return Reject();
+            if (_terminalStatus is uint prior && prior != status.CompletionStatus)
+                return Reject();
             if (status.CompletionStatus is uint terminal)
-                return Close(new(NfsV42OffloadEnd.Reported, terminal, status.Count));
+            {
+                // RFC 7862 §15.9: STATUS does not carry stability or a write
+                // verifier. The server still delivers final results by callback.
+                _terminalStatus = terminal;
+                return NfsV42OffloadDisposition.TerminalReported;
+            }
             _latestActiveCount = status.Count;
             return NfsV42OffloadDisposition.Active;
         }
     }
+
+    internal bool CanQueryStatus
+    {
+        get { lock (_gate) return !_completion.Task.IsCompleted && _bound is not null; }
+    }
+
+    internal bool CanRequestCancel
+    {
+        get { lock (_gate) return HasCancelableTransfer; }
+    }
+
+    private bool HasCancelableTransfer =>
+        !_completion.Task.IsCompleted && _bound is not null && !_cancelRequested && !_terminalStatus.HasValue;
 
     // Merely requesting OFFLOAD_CANCEL does not prove that cancellation won the race.
     internal bool TryBeginCancel()
     {
         lock (_gate)
         {
-            if (_completion.Task.IsCompleted || _bound is null || _cancelRequested) return false;
+            if (!HasCancelableTransfer) return false;
             _cancelRequested = true;
             return true;
         }
@@ -181,9 +202,9 @@ internal sealed class NfsV42OffloadIntent
     private NfsV42OffloadDisposition Report(NfsV42OffloadOutcome outcome) =>
         outcome switch
         {
-            NfsV42OffloadSuccess success => Close(new(NfsV42OffloadEnd.Reported, NfsV4Status.Ok, success.Count,
+            NfsV42OffloadSuccess success when _terminalStatus is null or NfsV4Status.Ok => Close(new(NfsV42OffloadEnd.Reported, NfsV4Status.Ok, success.Count,
                 success with { Verifier = success.Verifier.ToArray() })),
-            NfsV42OffloadFailure failure => Close(new(NfsV42OffloadEnd.Reported, failure.Status, failure.BytesCopied)),
+            NfsV42OffloadFailure failure when _terminalStatus is null || failure.Status == _terminalStatus => Close(new(NfsV42OffloadEnd.Reported, failure.Status, failure.BytesCopied)),
             _ => Reject()
         };
 

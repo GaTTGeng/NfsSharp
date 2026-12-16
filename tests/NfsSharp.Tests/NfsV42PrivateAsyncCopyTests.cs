@@ -204,9 +204,10 @@ public sealed partial class NfsV42PrivateBackchannelTests
     }
 
     private static async Task<CompoundCall> ReadForechannelAsync(Stream stream, string tag, uint count, uint seq,
-        CancellationToken ct) => ParseForechannel(await RpcTransport.ReceiveRecordAsync(stream, ct), tag, count, seq);
+        CancellationToken ct, bool? cache = null) =>
+        ParseForechannel(await RpcTransport.ReceiveRecordAsync(stream, ct), tag, count, seq, cache);
 
-    private static CompoundCall ParseForechannel(byte[] bytes, string tag, uint count, uint seq)
+    private static CompoundCall ParseForechannel(byte[] bytes, string tag, uint count, uint seq, bool? cache = null)
     {
         var r = new XdrReader(bytes);
         var xid = r.UInt();
@@ -219,7 +220,7 @@ public sealed partial class NfsV42PrivateBackchannelTests
         Assert.Equal(2u, r.UInt()); Assert.Equal(count, r.UInt());
         Assert.Equal(53u, r.UInt()); Assert.Equal(SessionId, r.FixedBytes(16));
         Assert.Equal(seq, r.UInt()); Assert.Equal(0u, r.UInt()); Assert.Equal(0u, r.UInt());
-        Assert.Equal(count > 1, r.Bool());
+        Assert.Equal(cache ?? count > 1, r.Bool());
         return new(xid, tagBytes, 53, r);
     }
 
