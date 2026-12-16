@@ -33,7 +33,7 @@ The second scenario uses a 1,024-byte READDIR limit and enough names to require 
 
 ## Internal NFSv4.1 metadata fixture
 
-This is **not** a public client connection test. The opt-in test uses a separate, read-only v4.1-only fixture and an existing RPC stream on loopback TCP 2049. Reserve that port on a dedicated Linux host. Never point the test at an existing export or run it against the v4.0 fixture.
+The opt-in tests use a separate, read-only v4.1-only fixture on loopback TCP 2049. One exercises the internal preconnected-stream baseline; the other uses the experimental public direct metadata API. Reserve that port on a dedicated Linux host. Never point the tests at an existing export or run them against the v4.0 fixture.
 
 From the repository root with Docker, Python 3 and the .NET 10 SDK:
 
@@ -101,7 +101,7 @@ The `CI` workflow publishes real-server evidence separately from the normal buil
 | `NFSv3 integration (Linux kernel)` | Installs and configures Ubuntu's kernel NFS server, then runs the same integration tests. | `nfs-v3-kernel-integration-results` |
 | `Experimental NFSv4.0 integration (NFS-Ganesha)` | Runs the three v4.0-only TCP/AUTH_SYS scenarios against the disposable MEM export and verifies their TRX results. | `nfs-v40-integration-results` |
 | `Experimental NFSv4.0 integration (Linux kernel)` | Runs and verifies the same v4.0-only TCP/AUTH_SYS scenarios on a fresh Ubuntu 24.04 kernel server with a disposable export. | `nfs-v40-kernel-integration-results` |
-| `Internal NFSv4.1 metadata integration (NFS-Ganesha)` | Runs the connection, metadata/status and cleanup baseline against the v4.1-only read-only MEM fixture; does not enable the public API. | `nfs-v41-metadata-integration-results` |
+| `Internal NFSv4.1 metadata integration (NFS-Ganesha)` | Runs internal session cleanup and experimental public metadata against the v4.1-only read-only MEM fixture. | `nfs-v41-metadata-integration-results` |
 
 The NFSv3 integration artifacts include test results, server versions and configuration evidence, RPC registrations, export state, and server logs captured even when tests fail. A pull request that changes verified NFSv3 behavior should have both server jobs passing, or the PR should explain why one is not relevant.
 

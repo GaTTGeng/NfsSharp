@@ -1,6 +1,6 @@
 # NFS Compatibility
 
-NfsSharp provides managed NFS protocol and client APIs for .NET. NFSv3 over TCP remains the main facade. The source tree has a defined [direct NFSv4.0 support profile](#supported-nfsv40-profile). The public client rejects NFSv4.1 and NFSv4.2.
+NfsSharp provides managed NFS protocol and client APIs for .NET. NFSv3 over TCP remains the main facade. The source tree has a defined [direct NFSv4.0 support profile](#supported-nfsv40-profile) and an experimental v4.1 metadata path. The public client rejects v4.2.
 
 This matrix describes the current `net10.0` source tree for the next release. The published 1.5.0 packages retain their experimental v4.0 designation; the .NET 9 runs below are historical evidence. The NFSv3 and Linux MIT Kerberos compatibility scope is unchanged from 1.4.0.
 
@@ -44,7 +44,7 @@ An implemented method without real-server verification remains partial or experi
 | RPCSEC_GSS and Kerberos | **Partial** | M4 |
 | [Direct NFSv4.0 helper profile](#supported-nfsv40-profile) | **Supported** | M5 |
 | Raw NFSv4.0 COMPOUND | **Experimental** | M5 |
-| NFSv4.1 | **Experimental** internal metadata prototype; public sessions **Gated** | M5 |
+| NFSv4.1 | **Experimental** direct read-only metadata; other operations **Gated** | M5 |
 | NFSv4.2 SEEK, ALLOCATE, DEALLOCATE, COPY, and CLONE | Unsupported; public calls **Gated** | M5 |
 | Multi-server interoperability matrix | **Partial** | M2/M7 |
 | IPv6 and additional transport support | **Research** | M7 |
@@ -77,12 +77,12 @@ The high-level `NfsClient` remains NFSv3-only. The following evidence covers spe
 | Minor version | Public behavior | Evidence and tracking |
 | --- | --- | --- |
 | [4.0](#supported-nfsv40-profile) | **Supported** for the listed helpers within the TCP/AUTH_SYS profile. Raw COMPOUND remains **Experimental**. | [Scripted peer](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs), [real Ubuntu kernel and Ganesha MEM jobs](../tests/integration/README.md#experimental-nfsv40-fixture), and [kernel service restart](../tests/NfsSharp.Tests/NfsV40KernelRestartTests.cs). [Operation baseline #111](https://github.com/GaTTGeng/NfsSharp/issues/111), [support evidence #114](https://github.com/GaTTGeng/NfsSharp/issues/114). |
-| [4.1](#nfsv41-session-operations) | **Experimental** internally, **Gated** publicly. | Internal metadata batch on NFS-Ganesha 4.3 MEM (TCP/AUTH_SYS). [Session setup #92](https://github.com/GaTTGeng/NfsSharp/issues/92), [recovery #112](https://github.com/GaTTGeng/NfsSharp/issues/112). |
+| [4.1](#nfsv41-session-operations) | **Experimental** direct `GetAttributesAsync` and `ReadDirAsync`; file data, mutation and raw COMPOUND **Gated**. | Metadata CI on Ganesha MEM and Linux kernel NFS (TCP/AUTH_SYS). [Session setup #92](https://github.com/GaTTGeng/NfsSharp/issues/92), [recovery #112](https://github.com/GaTTGeng/NfsSharp/issues/112). |
 | [4.2](#nfsv42-advanced-operations) | Unsupported. The five public advanced helpers are **Gated**. | Local rejection and private argument fixtures only. [Per-operation validation #113](https://github.com/GaTTGeng/NfsSharp/issues/113). |
 
 **Implemented** means code exists, not that it can be called or is supported. Internal results do not remove a public gate. The NFSv3 Kerberos tests do not apply to any minor version of NFSv4.
 
-**Session gate.** Only minor version 0 is accepted. `ConnectAsync` rejects other minor versions before name resolution, port discovery or connection. On a v4.0 connection, `CompoundAsync` rejects a nonzero request minor version or any declared operation outside the [implemented result layouts](#nfsv40-operation-evidence) before sending any part of the call. It neither downgrades a request nor validates arbitrary raw argument bytes for the caller.
+**Session gate.** A v4.1 metadata connection must be explicitly requested with direct TCP 2049. `ConnectAsync` rejects any later minor version before name resolution, port discovery or connection. On a v4.0 connection, `CompoundAsync` rejects a nonzero request minor version or any declared operation outside the [implemented result layouts](#nfsv40-operation-evidence) before sending any part of the call. Raw COMPOUND is not enabled on a v4.1 session. Neither path downgrades the requested version.
 
 Enabling v4.1 or v4.2 requires complete [CREATE_SESSION channel negotiation](https://www.rfc-editor.org/rfc/rfc8881#section-18.36), session and slot state, [SEQUENCE](https://www.rfc-editor.org/rfc/rfc8881#section-18.46) on session-bound calls, wire tests and server interoperability evidence. Protocol model types alone do not provide a session.
 
@@ -150,7 +150,7 @@ The client sends one COMPOUND at a time and does not apply NFSv3 retries. A trun
 
 ### NFSv4.1 session operations
 
-There is no public session API. The [protocol model](../src/NfsSharp.Protocol/NfsV4Types.cs) exposes `NfsV4SessionInfo` and opcode names, not a live session. The [gate tests](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) cover connection attempts with minor versions 1 and 2, conflicting raw request versions, and every declared opcode from 40 through 71 on a v4.0 connection. These are local errors, not server replies.
+The public experimental metadata path explicitly selects minor 1 with `PortmapPort = 0`. It manages an internal single forechannel slot and accepts only `GetAttributesAsync` and `ReadDirAsync`; raw requests and writes fail locally. The [protocol model](../src/NfsSharp.Protocol/NfsV4Types.cs) does not expose management of the live session. The [gate tests](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) cover a portmapper-discovered v4.1 connection, v4.2, conflicting raw request versions, and later opcodes on v4.0.
 
 The [internal metadata batch](../src/NfsSharp.Client/NfsV41MetadataSession.cs) uses a dedicated, already connected stream, not `NfsV4Client`. [Scripted RPC fixtures](../tests/NfsSharp.Tests/NfsV41MetadataSessionTests.cs) check the complete COMPOUND bodies, operation order, setup and slot numbers, a missing name, refusal and cleanup errors. The [server test](../tests/NfsSharp.Tests/NfsV41IntegrationTests.cs) runs on **NFS-Ganesha 4.3 MEM** and **Ubuntu 24.04 Linux kernel NFS**, each minor version 1 only, read-only, loopback TCP 2049, and AUTH_SYS UID/GID 65534. CI requires it to execute on Linux/.NET 10; the earlier Ganesha-only run used .NET 9 and TCP 20491. See the [fixtures and artifacts](../tests/integration/README.md#internal-nfsv41-metadata-fixture).
 

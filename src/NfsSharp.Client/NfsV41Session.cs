@@ -23,6 +23,9 @@ internal sealed class NfsV41Session
     private readonly SemaphoreSlim _lifetime = new(1, 1);
     private bool _closed;
 
+    internal bool IsRetired => _slot.IsRetired;
+    internal int MaxResultPayload => (int)_fore.MaxResponseSize - AuthSysEnvelopeAllowance;
+
     private NfsV41Session(IRpcCallClient rpc, ulong client, byte[] id, NfsV41ChannelAttributes fore)
     {
         _rpc = rpc;

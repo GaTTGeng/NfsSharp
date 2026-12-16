@@ -25,6 +25,7 @@ internal sealed class NfsV41SingleSlot
 
     // RFC 8881 section 2.10.6.1: sequence IDs are per-slot, modulo 2^32.
     internal static uint Successor(uint sequenceId) => unchecked(sequenceId + 1);
+    internal bool IsRetired => Volatile.Read(ref _retired);
 
     /// <summary>
     /// The callback must honor its deadline, dispatch at most once and return a

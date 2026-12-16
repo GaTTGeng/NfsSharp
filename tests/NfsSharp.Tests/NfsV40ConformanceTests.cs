@@ -235,7 +235,7 @@ public sealed class NfsV40ConformanceTests
         var error = await Assert.ThrowsAsync<NfsException>(() =>
             NfsV4Client.ConnectAsync("127.0.0.1", minor, options, timeout.Token));
         Assert.False(listener.Pending());
-        Assert.Contains($"NFSv4.{minor} sessions are not supported", error.Message);
+        Assert.Contains(minor == 1 ? "requires a direct connection" : "NFSv4.2 sessions are not supported", error.Message);
         Assert.Null(error.Status); // local rejection, not a status from a server
     }
 
