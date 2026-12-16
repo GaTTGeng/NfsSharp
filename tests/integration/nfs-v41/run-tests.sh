@@ -36,7 +36,7 @@ else
     filter="Category=NfsV41Integration&(Backend=Shared|Backend=$backend)"
     expected=(
         'NfsSharp.Tests.NfsV41IntegrationTests.ReadsMetadataAcrossMissingNameThenReleasesSessionAndClient'
-        'NfsSharp.Tests.NfsV41IntegrationTests.PublicExperimentalSessionReadsAttributesAndDirectoryWithoutFallingBack'
+        'NfsSharp.Tests.NfsV41IntegrationTests.PublicDirectSessionReadsAttributesAndDirectoryWithoutFallingBack'
         "NfsSharp.Tests.NfsV41IntegrationTests.$file_test"
     )
 fi

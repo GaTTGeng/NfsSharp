@@ -4,7 +4,7 @@ NfsSharp is split into small packages so applications can depend on the layer th
 
 | Package | Main area |
 | --- | --- |
-| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | High-level NFSv3 facade, direct NFSv3 APIs, and direct helpers for the defined NFSv4.0 TCP/AUTH_SYS profile. |
+| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | High-level NFSv3 facade, direct NFSv3 APIs, and direct helpers for the defined NFSv4.0 and NFSv4.1 TCP/AUTH_SYS profiles. |
 | [`NfsSharp.Protocol`](https://www.nuget.org/packages/NfsSharp.Protocol) | XDR primitives, ONC RPC helpers, NFSv3/NFSv4 models, status codes, and RPCSEC_GSS abstractions. |
 
 The recommended entry point for applications is `NfsSharp.Client.NfsClient`, configured with `NfsClientBuilder`. Use `NfsV3Client` when you need direct mounted-client operations such as explicit handles, offset-based reads and writes, COMMIT, FSSTAT, FSINFO, PATHCONF, ACCESS, guarded `SETATTR`, or write/commit verifier inspection.
@@ -18,15 +18,15 @@ The recommended entry point for applications is `NfsSharp.Client.NfsClient`, con
 | `NfsClientBuilder` | Fluent configuration for credentials, privileged source ports, timeouts, retry behavior, bounded RPC concurrency, transfer sizes, directory caching, TCP options, logging, and RPCSEC_GSS hooks. |
 | `NfsClient` | Stateful convenience facade for connect, export listing, mount, directory traversal, file I/O, metadata, links, mutations, and unmount. |
 | `NfsV3Client` | Direct NFSv3 mounted client for export-relative and file-handle-oriented operations. |
-| `NfsV4Client` | Direct NFSv4.0 helpers for the supported profile and experimental v4.1 direct helpers. Raw COMPOUND is v4.0 only and experimental; v4.2 is disabled. |
+| `NfsV4Client` | Direct helpers for the supported NFSv4.0 and NFSv4.1 profiles. Raw COMPOUND is v4.0 only and experimental; v4.2 is disabled. |
 
-The high-level facade remains NFSv3 over TCP. In the next release, the [NFSv4.0 direct profile](nfs-compatibility.md#supported-nfsv40-profile) covers the listed helpers with `PortmapPort = 0`, TCP 2049 and AUTH_SYS. After a lost connection, create a new client; the original one will not automatically reconnect, retry a mutation, or reclaim leases. The published 1.5.0 packages retain their experimental v4.0 designation.
+The high-level facade remains NFSv3 over TCP. In the next release, the [NFSv4.0](nfs-compatibility.md#supported-nfsv40-profile) and [NFSv4.1](nfs-compatibility.md#supported-nfsv41-profile) direct profiles cover the listed helpers with `PortmapPort = 0`, TCP 2049 and AUTH_SYS. After a lost connection, create a new client; the original one will not automatically reconnect, retry a mutation, or reclaim leases. The published 1.5.0 packages retain their experimental v4.0 designation and do not expose public v4.1.
 
-`ConnectAsync` rejects RPCSEC_GSS options before network access. For experimental v4.1, specify minor version 1 and `PortmapPort = 0` with AUTH_SYS. Use `OpenWriteCloseAsync` for v4.1 writes; the anonymous `WriteAsync` helper is rejected on that version. `CompoundAsync` requires a v4.0 client and `NfsV4CompoundRequest.MinorVersion` set to `0`. Local rejections throw `NfsException` without a server status; v4.2 is unsupported.
+`ConnectAsync` rejects RPCSEC_GSS options before network access. For v4.1, specify minor version 1 and `PortmapPort = 0` with AUTH_SYS. Use `OpenWriteCloseAsync` for v4.1 writes; the anonymous `WriteAsync` helper is rejected on that version. `CompoundAsync` requires a v4.0 client and `NfsV4CompoundRequest.MinorVersion` set to `0`. Local rejections throw `NfsException` without a server status; v4.2 is unsupported.
 
 For a `GetAttributesAsync` result, `NfsV4Fattr.HasAttribute(NfsV4Attr.Size)` reports whether that reply supplied the value. An omitted size and a returned size of zero both read as `Size == 0`; only the latter has the Size bit set. For a `ReadDirAsync` entry, the requested attributes are type and file ID, not size. Presence describes the reply, not the server's supported-attributes list.
 
-`NfsV4SessionInfo` is a protocol model only, not a handle for managing the experimental v4.1 connection's internal session. On a v4.0 connection, `CompoundAsync` accepts only operations with a [defined result layout](nfs-compatibility.md#nfsv40-operation-evidence), including in the final position. It returns the original status, and a failed raw SETATTR still carries its returned attributes-set bitmap in `Data`. The [five v4.2 helpers](nfs-compatibility.md#nfsv42-advanced-operations) also throw `NfsException` locally, without sending an RPC.
+`NfsV4SessionInfo` is a protocol model only, not a handle for managing a live v4.1 session. On a v4.0 connection, `CompoundAsync` accepts only operations with a [defined result layout](nfs-compatibility.md#nfsv40-operation-evidence), including in the final position. It returns the original status, and a failed raw SETATTR still carries its returned attributes-set bitmap in `Data`. The [five v4.2 helpers](nfs-compatibility.md#nfsv42-advanced-operations) also throw `NfsException` locally, without sending an RPC.
 
 NFSv3 transient transport retries are conservative: automatic reconnect/retry is limited to retry-safe discovery, mount negotiation, read-only NFS procedures, and `COMMIT`. Mutating procedures such as `SETATTR`, `WRITE`, `CREATE`, `REMOVE`, `RENAME`, and link creation surface the transport failure to the caller instead of being replayed automatically.
 

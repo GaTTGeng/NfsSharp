@@ -1,6 +1,6 @@
 # NfsSharp Roadmap
 
-NfsSharp is a managed NFS SDK for .NET applications that need direct protocol access without invoking native NFS tools at runtime. NFSv3 over TCP remains the main facade. The next release includes the [scoped direct NFSv4.0 profile](nfs-compatibility.md#supported-nfsv40-profile); other minor versions and raw COMPOUND do not inherit that support.
+NfsSharp is a managed NFS SDK for .NET applications that need direct protocol access without invoking native NFS tools at runtime. NFSv3 over TCP remains the main facade. The next release includes separate scoped direct [NFSv4.0](nfs-compatibility.md#supported-nfsv40-profile) and [NFSv4.1](nfs-compatibility.md#supported-nfsv41-profile) profiles. NFSv4.2 and raw COMPOUND do not inherit that support.
 
 > This document records delivery intent and acceptance criteria, not release dates or a compatibility guarantee. GitHub milestones and issues are the source of truth for work assignment. The [compatibility matrix](nfs-compatibility.md) is the source of truth for supported behavior.
 
@@ -43,7 +43,7 @@ Completing M2 does not promote every tracked capability from partial to supporte
 | [M2: NFSv3 Protocol Conformance](https://github.com/GaTTGeng/NfsSharp/milestone/2) | Completed | RFC-grounded XDR, ONC RPC, portmapper, mount, and NFSv3 procedure semantics. | Focused fixtures cover valid, boundary, and malformed messages; primary NFSv3 flows run on NFS-Ganesha plus one additional server. |
 | [M3: Reliability and Production I/O](https://github.com/GaTTGeng/NfsSharp/milestone/3) | Work items complete | Deterministic recovery behavior under real transport and server failures. | Fault-injection suite covers timeout, cancellation, disconnect, restart, partial I/O, cache races, and stale handles; retry contract is documented. |
 | [M4: RPCSEC_GSS and Kerberos](https://github.com/GaTTGeng/NfsSharp/milestone/4) | Acceptance reconciliation | Interoperable AUTH_GSS authentication, integrity, and privacy. | Kerberos integration tests prove context creation, rollover, integrity, privacy, expiry, and failure cleanup on supported platforms. |
-| [M5: NFSv4 Stabilization](https://github.com/GaTTGeng/NfsSharp/milestone/5) | Planned | A validated, versioned direct NFSv4 COMPOUND surface. | v4.0, v4.1, and v4.2 are validated independently for their supported operations, state/session lifecycle, recovery, and security; no facade promotion yet. |
+| [M5: NFSv4 Stabilization](https://github.com/GaTTGeng/NfsSharp/milestone/5) | In progress | Validated direct NFSv4 client operation profiles. | v4.0, v4.1, and v4.2 are validated independently for their supported operations, state/session lifecycle, recovery, and security; no facade promotion yet. |
 | [M6: Public SDK Hardening](https://github.com/GaTTGeng/NfsSharp/milestone/6) | Cross-cutting | A consumable, diagnosable, package-quality SDK. | Public API review, XML docs, examples, diagnostics, nullable/analyzer checks, package validation, and support policy are complete for each released surface. |
 | [M7: Compatibility Expansion Research](https://github.com/GaTTGeng/NfsSharp/milestone/7) | Research | Evidence-based expansion of support claims. | Published server/transport/framework matrix and an explicit decision for every proposed support tier. |
 
@@ -110,7 +110,7 @@ Deliver by minor version, not as one broad NFSv4 claim:
 2. **v4.1:** EXCHANGE_ID, CREATE_SESSION, SEQUENCE, slot management, session recovery, and backchannel/callback strategy.
 3. **v4.2:** SEEK, ALLOCATE, DEALLOCATE, COPY, CLONE, and only the advanced operations whose state and error semantics have real-server evidence.
 
-Each minor-version issue must name supported operations, server(s), auth mode, recovery expectations, and explicit unsupported operations. The direct v4.0 TCP/AUTH_SYS profile promises manual reconnection, not automatic replay, lease reclaim or a full v4.0 implementation. Ganesha production VFS coverage, lease recovery and broader server/authentication scenarios require separate evidence. The v4.1 direct file and metadata helpers remain experimental; v4.2 remains unsupported.
+Each minor-version issue must name supported operations, server(s), auth mode, recovery expectations, and explicit unsupported operations. The direct TCP/AUTH_SYS profiles promise explicit new-client connection, not automatic replay, lease reclaim, or a complete implementation of either minor version. Broader server, filesystem, recovery and authentication scenarios require separate evidence. v4.2 remains unsupported.
 
 ### M6 — Public SDK Hardening (cross-cutting)
 
