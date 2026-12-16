@@ -11,6 +11,10 @@ case "$suite" in
         export NFSSHARP_RUN_NFSV40_KERNEL_PERMISSIONS=1
         category='NfsV40Integration|Category=NfsV40KernelPermissions'
         ;;
+    kernel-restart)
+        export NFSSHARP_RUN_NFSV40_KERNEL_RESTART=1
+        category=NfsV40KernelRestart
+        ;;
     *)
         echo "Unknown NFSv4.0 suite: $suite" >&2
         exit 1
