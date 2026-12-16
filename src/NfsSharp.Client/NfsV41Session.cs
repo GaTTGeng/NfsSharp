@@ -6,7 +6,7 @@ namespace NfsSharp.Client;
 
 /// <summary>
 /// An NFSv4.1-style forechannel session on an exclusive RPC connection without retries.
-/// The caller owns the transport. No backchannel or recovery of prior state.
+/// The caller owns the transport. No recovery of prior state.
 /// </summary>
 internal sealed class NfsV41Session
 {
@@ -21,15 +21,20 @@ internal sealed class NfsV41Session
     private readonly byte[] _id;
     private readonly NfsV41ChannelAttributes _fore;
     private readonly NfsV41SingleSlot _slot;
+    private readonly NfsV42Backchannel? _backchannel;
     private readonly SemaphoreSlim _lifetime = new(1, 1);
     private bool _closed;
+    private int _callbackPathDown;
 
+    internal bool ObservedCallbackNull => _backchannel?.ObservedNull == true;
+    internal bool ReportedCallbackPathDown => Volatile.Read(ref _callbackPathDown) != 0;
     internal bool IsRetired => _slot.IsRetired;
     internal ulong ClientId => _client;
     internal int MaxWritePayload => (int)_fore.MaxRequestSize - 1024;
     internal int MaxResultPayload => (int)_fore.MaxResponseSize - AuthSysEnvelopeAllowance;
 
-    private NfsV41Session(IRpcCallClient rpc, uint minorVersion, ulong client, byte[] id, NfsV41ChannelAttributes fore)
+    private NfsV41Session(IRpcCallClient rpc, uint minorVersion, ulong client, byte[] id,
+        NfsV41ChannelAttributes fore, NfsV42Backchannel? backchannel)
     {
         _rpc = rpc;
         _minorVersion = minorVersion;
@@ -37,32 +42,80 @@ internal sealed class NfsV41Session
         _id = id;
         _fore = fore;
         _slot = new NfsV41SingleSlot(id);
+        _backchannel = backchannel;
     }
 
-    internal static async Task<NfsV41Session> OpenAsync(IRpcCallClient rpc, CancellationToken ct, uint minorVersion = 1, bool negotiateFencing = true)
+    internal static Task<NfsV41Session> OpenAsync(IRpcCallClient rpc, CancellationToken ct, uint minorVersion = 1,
+        bool negotiateFencing = true) => OpenCoreAsync(rpc, ct, minorVersion, null, negotiateFencing);
+
+    /// <summary>Internal test profile. Public clients do not negotiate a backchannel.</summary>
+    internal static Task<NfsV41Session> OpenWithBackchannelAsync(RpcClient rpc, uint callbackUser,
+        uint callbackGroup, CancellationToken ct) =>
+        OpenCoreAsync(rpc, ct, 2, new NfsV42Backchannel(callbackUser, callbackGroup), negotiateFencing: true);
+
+    private static async Task<NfsV41Session> OpenCoreAsync(IRpcCallClient rpc, CancellationToken ct,
+        uint minorVersion, NfsV42Backchannel? backchannel, bool negotiateFencing)
     {
         ArgumentNullException.ThrowIfNull(rpc);
         if (minorVersion is not (1 or 2))
             throw new ArgumentOutOfRangeException(nameof(minorVersion));
-        var (client, sequence) = await ExchangeAsync(rpc, minorVersion, ct, negotiateFencing);
-        var created = await CreateAsync(rpc, minorVersion, client, sequence, ct);
-        var fore = created.Channels.Fore;
-        var session = new NfsV41Session(rpc, minorVersion, client, created.Id, fore);
+        var callbackRpc = backchannel is not null ? (RpcClient)rpc : null;
+        callbackRpc?.EnsureDedicatedConnectionForBackchannel();
+        NfsV41Session? session = null;
         try
         {
-            created.Channels.ValidateReplyLimits(Offer);
+            var (client, sequence) = await ExchangeAsync(rpc, minorVersion, ct, negotiateFencing);
+            var offer = Offer;
+            if (backchannel is not null)
+            {
+                offer = new(Offer.Fore, NfsV42Backchannel.Offer);
+                callbackRpc!.EnableCallbackHandler(backchannel.HandleRecord,
+                    (int)offer.Back.MaxRequestSize, (int)offer.Back.MaxResponseSize);
+            }
+
+            var created = await CreateAsync(rpc, minorVersion, client, sequence, offer, backchannel, ct);
+            var fore = created.Channels.Fore;
+            session = new NfsV41Session(rpc, minorVersion, client, created.Id, fore, backchannel);
+            created.Channels.ValidateReplyLimits(offer);
             if (fore.MaxRequests < 1 || fore.MaxOperations < 4 ||
                 fore.MaxRequestSize < 1024 || fore.MaxResponseSize < 1024)
                 throw new NfsException("CREATE_SESSION negotiated insufficient forechannel resources.");
+            if (backchannel is not null)
+            {
+                if (created.Flags != NfsV42Backchannel.ConnectionBackchannel)
+                    throw new NfsException("CREATE_SESSION did not accept the requested backchannel.");
+                backchannel.Activate(created.Id, created.Channels.Back, session.ReportForechannelLimitAsync);
+            }
+
             return session;
         }
         catch
         {
-            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            try { await session.CloseAsync(cleanup.Token); }
-            catch { /* Preserve the negotiation failure. */ }
+            if (session is not null)
+            {
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                try { await session.CloseAsync(cleanup.Token); }
+                catch { /* Preserve the negotiation failure. */ }
+            }
+
+            if (backchannel is not null)
+            {
+                backchannel.Retire();
+                try { await callbackRpc!.StopAndCloseActiveConnectionAsync(); }
+                catch { /* Preserve the negotiation failure. */ }
+            }
+
             throw;
         }
+    }
+
+    private async Task ReportForechannelLimitAsync(CancellationToken ct)
+    {
+        // Recall work is queued outside the connection reader. The session lock
+        // waits for any current slot owner before issuing this standalone SEQUENCE.
+        var reply = await CompoundAsync("recall-slot", ct);
+        if (reply.Status != NfsV4Status.Ok)
+            throw new NfsException("Could not advertise the recalled forechannel limit.", reply.Status);
     }
 
     internal async Task<NfsV4CompoundResponse> CompoundAsync(string tag, CancellationToken ct,
@@ -129,6 +182,8 @@ internal sealed class NfsV41Session
             var flags = sequence.UInt();
             // RFC 8881 §18.46. These operations need no backchannel or recallable state.
             const uint callbackPathDown = 1;
+            if (_backchannel is not null && (flags & callbackPathDown) != 0)
+                Volatile.Write(ref _callbackPathDown, 1);
             if ((flags & ~callbackPathDown) != 0)
                 throw new NfsException($"Unsupported SEQUENCE status flags: {flags}.");
             reply.Results.RemoveAt(0); // Return the requested operations, not the session header.
@@ -143,6 +198,7 @@ internal sealed class NfsV41Session
         {
             if (_closed) return;
             _closed = true;
+            _backchannel?.Retire();
             // Destroy only the verified session and release its client ID only after that succeeds.
             var destroyed = await SingleAsync(_rpc, _minorVersion, NfsV4Op.DestroySession, w => w.FixedBytes(_id), ct);
             End(destroyed);
@@ -229,24 +285,33 @@ internal sealed class NfsV41Session
         }, ct);
     }
 
-    private static async Task<(byte[] Id, NfsV41CreateSessionChannels Channels)> CreateAsync(
-        IRpcCallClient rpc, uint minorVersion, ulong client, uint sequence, CancellationToken ct)
+    private static async Task<(byte[] Id, uint Flags, NfsV41CreateSessionChannels Channels)> CreateAsync(
+        IRpcCallClient rpc, uint minorVersion, ulong client, uint sequence,
+        NfsV41CreateSessionChannels offer, NfsV42Backchannel? backchannel, CancellationToken ct)
     {
         var reply = await SingleAsync(rpc, minorVersion, NfsV4Op.CreateSession, w =>
         {
             w.ULong(client);
             w.UInt(sequence);
-            w.UInt(0); // no persistence, backchannel binding or RDMA
-            Offer.Encode(w);
-            w.UInt(0); // no callback program
-            w.UInt(0); // no callback credentials
+            w.UInt(backchannel is null ? 0 : NfsV42Backchannel.ConnectionBackchannel);
+            offer.Encode(w);
+            if (backchannel is not null)
+                backchannel.EncodeOffer(w);
+            else
+            {
+                w.UInt(0); // no callback program
+                w.UInt(0); // no callback credentials
+            }
         }, ct);
         var id = reply.FixedBytes(16);
-        if (reply.UInt() != sequence || reply.UInt() != 0)
+        var echoedSequence = reply.UInt();
+        var flags = reply.UInt();
+        var offeredFlags = backchannel is null ? 0 : NfsV42Backchannel.ConnectionBackchannel;
+        if (echoedSequence != sequence || (flags & ~offeredFlags) != 0)
             throw new NfsException("Unexpected CREATE_SESSION sequence or flags.");
         var channels = NfsV41CreateSessionChannels.Decode(reply);
         End(reply);
-        return (id, channels);
+        return (id, flags, channels);
     }
 
     private static async Task<XdrReader> SingleAsync(IRpcCallClient rpc, uint minorVersion, NfsV4Op op,

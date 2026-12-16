@@ -536,6 +536,11 @@ jobs:
         env:
           NFSSHARP_NFSV42_BACKEND: ${{ matrix.id }}
         run: bash tests/integration/nfs-v42/run-tests.sh "$NFS_V42_RESULTS_DIR"
+      - name: Verify private NFSv4.2 backchannel negotiation (Linux kernel only)
+        if: matrix.id == 'linux-kernel'
+        env:
+          NFSSHARP_NFSV42_BACKEND: linux-kernel
+        run: bash tests/integration/nfs-v42/run-linux-backchannel-tests.sh "$NFS_V42_RESULTS_DIR/backchannel"
       - name: Capture Linux kernel fixture evidence
         if: always() && matrix.id == 'linux-kernel'
         run: |

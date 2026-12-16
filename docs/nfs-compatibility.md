@@ -228,6 +228,8 @@ The [range integration tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs)
 
 Other v4.2 opcode names have no dedicated client helpers. A local rejection does not establish how a server would report an unsupported operation.
 
+The Linux-only private backchannel negotiation fixture requires the exact CREATE_SESSION flag, a successful read-only directory attribute request with no callback-path-down flag, and clean session destruction on the same TCP connection. Its TRX records whether an authenticated CB_NULL was observed, but Linux NFSv4.1 and later [do not send the probe](https://github.com/torvalds/linux/blob/v6.17/fs/nfsd/nfs4callback.c#L1632-L1638); a path-up indication is not proof that a callback ran. The separate scripted peer requires real CB_NULL request/reply bytes on its established connection. This fixture does not offer a backchannel to Ganesha or expose one to public callers.
+
 #### RFC 7862/7863 baseline feature inventory
 
 [RFC 7862 §13](https://datatracker.ietf.org/doc/html/rfc7862#section-13) classifies all new forechannel operations as optional overall. Some become required when their feature is implemented. The base v4.1-derived requirements are separate; a read-only client and a client with no backchannel have different obligations from a writable client with callbacks. [RFC 7863](https://datatracker.ietf.org/doc/html/rfc7863) defines the XDR. Extensions introduced by other RFCs, such as extended attributes, require a separate scope. The inventory is not a support claim.
