@@ -398,3 +398,22 @@ jobs:
           name: nfs-v40-kernel-integration-results
           path: TestResults/NfsV40KernelIntegration
           if-no-files-found: error
+
+  nfs-v41-metadata-integration:
+    name: Internal NFSv4.1 metadata integration (NFS-Ganesha)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Exercise the internal v4.1 metadata session
+        run: bash tests/integration/nfs-v41/run.sh
+      - name: Upload NFSv4.1 metadata evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nfs-v41-metadata-integration-results
+          path: TestResults/NfsV41MetadataIntegration
+          if-no-files-found: error
