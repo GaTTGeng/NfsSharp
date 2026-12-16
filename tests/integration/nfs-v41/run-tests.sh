@@ -14,10 +14,15 @@ case "$mode" in
         label='NFSv4.1 Linux kernel file and metadata tests'
         file_test='LinuxFilesystemReadsWrittenBytesBeforeAndAfterRename'
         ;;
+    ganesha-vfs)
+        backend=GaneshaVfs
+        label='NFSv4.1 Ganesha VFS filesystem and metadata tests'
+        file_test='GaneshaVfsFilesystemReadsWrittenBytesBeforeAndAfterRename'
+        ;;
     kernel-reliability)
         label='NFSv4.1 Linux permissions and restart'
         ;;
-    *) echo "Specify ganesha-mem, linux-kernel, or kernel-reliability." >&2; exit 1 ;;
+    *) echo "Specify ganesha-mem, ganesha-vfs, linux-kernel, or kernel-reliability." >&2; exit 1 ;;
 esac
 if [[ "$mode" == kernel-reliability ]]; then
     export NFSSHARP_RUN_NFSV41_KERNEL_RELIABILITY=1

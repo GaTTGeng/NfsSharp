@@ -78,26 +78,38 @@ public sealed class NfsV41IntegrationTests
     public Task GaneshaMemExercisesWriteAndNamespaceProtocol() =>
         ExerciseFileOperationsAsync(0, storesData: false);
 
+    [NfsV41IntegrationFact]
+    [Trait("Backend", "GaneshaVfs")]
+    public Task GaneshaVfsFilesystemReadsWrittenBytesBeforeAndAfterRename() =>
+        ExerciseFileOperationsAsync(2001, storesData: true);
+
     private static async Task ExerciseFileOperationsAsync(uint fixtureUid, bool storesData)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var ct = deadline.Token;
+        const int pageBudget = 1024;
         var options = new NfsClientOptions
         {
             PortmapPort = 0, UsePrivilegedSourcePort = false,
             UserId = fixtureUid, GroupId = fixtureUid,
+            ReaddirCount = pageBudget,
             CommandTimeout = TimeSpan.FromSeconds(8)
         };
         await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 1, options, ct);
         var name = $"run-{Guid.NewGuid():N}";
         var dir = "/writable/" + name;
         var child = dir + "/child";
+        // The names alone exceed a READDIR reply budget, so a complete listing requires continuation.
+        var entries = Enumerable.Range(0, 7).Select(i => $"{i}-{new string('x', 150)}").ToArray();
+        Assert.True(entries.Sum(entry => entry.Length) > pageBudget);
         var payload = "written through the v4.1 session"u8.ToArray();
         var expectedRead = storesData ? payload : Enumerable.Repeat((byte)'a', payload.Length).ToArray();
         await client.CreateAsync("/writable", name, NfsV4FType.Dir, NfsSetAttributes.DirectoryDefault, ct);
         try
         {
             await client.CreateAsync(dir, "child", NfsV4FType.Dir, NfsSetAttributes.DirectoryDefault, ct);
+            foreach (var entry in entries)
+                await client.CreateAsync(dir, entry, NfsV4FType.Dir, NfsSetAttributes.DirectoryDefault, ct);
             await client.CreateAsync(dir, "data", NfsV4FType.Reg, NfsSetAttributes.FileDefault, ct);
             var exists = await Assert.ThrowsAsync<NfsException>(() =>
                 client.CreateAsync(dir, "data", NfsV4FType.Reg, null, ct));
@@ -106,7 +118,9 @@ public sealed class NfsV41IntegrationTests
             Assert.Equal(payload.Length, await client.OpenWriteCloseAsync(dir + "/data", 0, payload,
                 NfsWriteStableHow.FileSync, ct));
             Assert.Equal(expectedRead, await client.ReadAsync(dir + "/data", 0, (uint)payload.Length, ct));
-            var before = Assert.Single(await client.ReadDirAsync(dir, ct), entry => entry.Name == "data");
+            var listing = await client.ReadDirAsync(dir, ct);
+            Assert.Equal(entries.Append("child").Append("data").Order(), listing.Select(entry => entry.Name).Order());
+            var before = Assert.Single(listing, entry => entry.Name == "data");
             Assert.True(before.Attributes!.HasAttribute(NfsV4Attr.Fileid));
             var fileId = before.Attributes.Fileid;
             Assert.Contains(1u, await client.SecInfoAsync(dir + "/data", ct));
@@ -127,6 +141,8 @@ public sealed class NfsV41IntegrationTests
             await RemoveIfPresentAsync(child, "moved");
             await RemoveIfPresentAsync(dir, "data");
             await RemoveIfPresentAsync(dir, "child");
+            foreach (var entry in entries)
+                await RemoveIfPresentAsync(dir, entry);
             await client.RemoveAsync("/writable", name, ct);
         }
 

@@ -461,3 +461,40 @@ jobs:
           name: nfs-v41-kernel-metadata-integration-results
           path: TestResults/NfsV41KernelMetadataIntegration
           if-no-files-found: error
+
+  nfs-v41-ganesha-vfs-integration:
+    name: NFSv4.1 filesystem integration (Ganesha VFS)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NFS_V41_RESULTS_DIR: TestResults/NfsV41GaneshaVfsIntegration
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Start the isolated loopback Ganesha VFS export
+        shell: bash
+        run: |
+          mkdir -p "$NFS_V41_RESULTS_DIR"
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v41/setup-ganesha-vfs.sh \
+            2>&1 | tee "$NFS_V41_RESULTS_DIR/setup.log"
+      - name: Verify byte-for-byte readback on Ganesha VFS
+        run: bash tests/integration/nfs-v41/run-tests.sh "$NFS_V41_RESULTS_DIR" ganesha-vfs
+      - name: Capture the Ganesha VFS fixture evidence
+        if: always()
+        run: |
+          mkdir -p "$NFS_V41_RESULTS_DIR"
+          sudo journalctl --no-pager -u nfssharp-v41-vfs.service > "$NFS_V41_RESULTS_DIR/journal.log"
+          if sudo test -f /run/nfssharp-v41-vfs/ganesha.log; then
+            sudo cat /run/nfssharp-v41-vfs/ganesha.log > "$NFS_V41_RESULTS_DIR/ganesha.log"
+          fi
+          cp tests/integration/nfs-v41/ganesha-vfs.conf "$NFS_V41_RESULTS_DIR/ganesha.conf"
+          sudo systemctl stop nfssharp-v41-vfs.service || true
+      - name: Upload the Ganesha VFS filesystem evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nfs-v41-ganesha-vfs-integration-results
+          path: TestResults/NfsV41GaneshaVfsIntegration
+          if-no-files-found: error
