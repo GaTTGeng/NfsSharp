@@ -5,10 +5,10 @@ namespace NfsSharp.Client;
 internal sealed partial class NfsV41Session
 {
     internal const ulong MaxPrivateAsyncCopyBytes = 64 * 1024 * 1024;
-    private int _asyncCopyPending;
-    private int _asyncCopyRetired;
+    private int _offloadPending;
+    private int _offloadRetired;
 
-    internal bool HasPrivateCopyBackchannel =>
+    internal bool HasPrivateOffloadBackchannel =>
         _backchannel?.CanReceiveOffload == true && !ReportedCallbackPathDown && !IsRetired;
 
     // The caller retains both matching OPENs until this method returns.
@@ -20,11 +20,11 @@ internal sealed partial class NfsV41Session
         if (source.Length is < 1 or > 128 || destination.Length is < 1 or > 128 ||
             source.Span.SequenceEqual(destination.Span))
             throw new ArgumentException("Private asynchronous COPY needs two distinct local filehandles.");
-        if (!HasPrivateCopyBackchannel || _backchannel is not { } backchannel)
+        if (!HasPrivateOffloadBackchannel || _backchannel is not { } backchannel)
             throw new NfsException("Private asynchronous COPY requires a working negotiated backchannel.");
         cancellationToken.ThrowIfCancellationRequested();
-        if (Interlocked.CompareExchange(ref _asyncCopyPending, 1, 0) != 0)
-            throw new NfsException("Another asynchronous COPY already owns this session.");
+        if (Interlocked.CompareExchange(ref _offloadPending, 1, 0) != 0)
+            throw new NfsException("Another offload already owns this session.");
 
         var sourceHandle = source.ToArray();
         var destinationHandle = destination.ToArray();
@@ -108,7 +108,7 @@ internal sealed partial class NfsV41Session
                 backchannel.ReleaseOffload(intent);
             if (uncertain)
             {
-                Volatile.Write(ref _asyncCopyRetired, 1);
+                Volatile.Write(ref _offloadRetired, 1);
                 backchannel.Retire();
                 // Do not send CLOSE, another COPY, or a speculative cancel to a
                 // session with an uncertain COPY. The server owns lease cleanup.
@@ -118,7 +118,7 @@ internal sealed partial class NfsV41Session
                     catch { /* Preserve the original outcome. */ }
                 }
             }
-            Volatile.Write(ref _asyncCopyPending, 0);
+            Volatile.Write(ref _offloadPending, 0);
         }
 
         void BindCopyReply(NfsV4CompoundResponse reply)
@@ -134,7 +134,7 @@ internal sealed partial class NfsV41Session
                 id.AsSpan().SequenceEqual(range.Destination.Data))
                 throw new NfsException("COPY did not return a distinct offload stateid.");
 
-            if (intent.BindCopyReply(initiator, transfer) == NfsV42OffloadDisposition.Bound &&
+            if (intent.BindInitiatingReply(initiator, transfer) == NfsV42OffloadDisposition.Bound &&
                 !ReportedCallbackPathDown)
                 controls?.TryPublish(CreateOffloadControls(intent, initiator, destinationHandle, transfer));
         }

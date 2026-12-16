@@ -68,11 +68,11 @@ internal sealed class NfsV42Backchannel(uint callbackUser, uint callbackGroup)
     {
         if (!CanReceiveOffload ||
             Interlocked.CompareExchange(ref _offload, intent, null) is not null)
-            throw new NfsException("No negotiated backchannel is available for asynchronous COPY.");
+            throw new NfsException("No negotiated backchannel is available for offload.");
         if (!CanReceiveOffload)
         {
             ReleaseOffload(intent);
-            throw new NfsException("The backchannel retired before asynchronous COPY.");
+            throw new NfsException("The backchannel retired before offload.");
         }
     }
 
