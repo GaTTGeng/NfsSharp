@@ -33,7 +33,7 @@ The second scenario uses a 1,024-byte READDIR limit and enough names to require 
 
 ## Internal NFSv4.1 metadata fixture
 
-The opt-in tests use a separate, read-only v4.1-only fixture on loopback TCP 2049. One exercises the internal preconnected-stream baseline; the other uses the experimental public direct metadata API. Reserve that port on a dedicated Linux host. Never point the tests at an existing export or run them against the v4.0 fixture.
+The opt-in tests use a disposable v4.1-only fixture on loopback TCP 2049. They exercise the internal preconnected-stream baseline and the experimental public direct helpers. Metadata cases only read `/export`. The Linux fixture uses a root-squashed local filesystem export; its writable directory belongs to the fixture UID/GID 2001. Ganesha MEM uses a separate disposable writable export for a protocol smoke test. Reserve the port on a dedicated Linux host. Never point the tests at an existing export or run them against the v4.0 fixture.
 
 From the repository root with Docker, Python 3 and the .NET 10 SDK:
 
@@ -41,9 +41,9 @@ From the repository root with Docker, Python 3 and the .NET 10 SDK:
 bash tests/integration/nfs-v41/run.sh
 ```
 
-Only minor version 1 is enabled. AUTH_SYS uses UID/GID 65534 on an unprivileged source port. The test checks a single session, directory types before and after one missing name, then session and client ID cleanup. It never creates or modifies files. The [evidence matrix](../../docs/nfs-compatibility.md#nfsv41-session-operations) separates these results from local slot tests and the public gate.
+Only minor version 1 is enabled. The shared metadata cases use AUTH_SYS UID/GID 65534 on an unprivileged source port and make no file changes. They check session cleanup, a missing name and successful metadata before and after that failure. The separate Linux file test requires exact written bytes before and after rename. The Ganesha MEM test checks the write and namespace protocol, and expects the bytes FSAL_MEM synthesizes on READ, not the original payload. It cannot establish file-data integrity, durability, or production permissions.
 
-The Ganesha MEM CI job runs the same script on .NET 10. A separate disposable GitHub-hosted Ubuntu 24.04 job starts Linux kernel NFS with only minor version 1 and runs the same read-only scenario. Each job fails on a skipped, missing or duplicated result and uploads the TRX, counts, server/version evidence and logs. The older .NET 9 Ganesha run used TCP 20491.
+The Ganesha MEM CI job runs the same script on .NET 10. A separate disposable GitHub-hosted Ubuntu 24.04 job starts Linux kernel NFS with only minor version 1 and requires the shared metadata tests plus Linux byte-fidelity evidence. Both jobs fail on any skipped, missing or duplicated required result and upload the TRX, counts, server/version evidence and logs. The older .NET 9 Ganesha run used TCP 20491. See the [evidence matrix](../../docs/nfs-compatibility.md#nfsv41-session-operations) for the exact scope.
 
 ## Kerberos integration fixture
 
@@ -101,7 +101,8 @@ The `CI` workflow publishes real-server evidence separately from the normal buil
 | `NFSv3 integration (Linux kernel)` | Installs and configures Ubuntu's kernel NFS server, then runs the same integration tests. | `nfs-v3-kernel-integration-results` |
 | `Experimental NFSv4.0 integration (NFS-Ganesha)` | Runs the three v4.0-only TCP/AUTH_SYS scenarios against the disposable MEM export and verifies their TRX results. | `nfs-v40-integration-results` |
 | `Experimental NFSv4.0 integration (Linux kernel)` | Runs and verifies the same v4.0-only TCP/AUTH_SYS scenarios on a fresh Ubuntu 24.04 kernel server with a disposable export. | `nfs-v40-kernel-integration-results` |
-| `Internal NFSv4.1 metadata integration (NFS-Ganesha)` | Runs internal session cleanup and experimental public metadata against the v4.1-only read-only MEM fixture. | `nfs-v41-metadata-integration-results` |
+| `Internal NFSv4.1 metadata integration (NFS-Ganesha)` | Runs the v4.1-only MEM metadata and protocol smoke tests; no stored-byte or production permissions claim. | `nfs-v41-metadata-integration-results` |
+| `Internal NFSv4.1 metadata integration (Linux kernel)` | Runs the shared metadata cases and verifies the actual bytes written to a disposable Linux filesystem. | `nfs-v41-kernel-metadata-integration-results` |
 
 The NFSv3 integration artifacts include test results, server versions and configuration evidence, RPC registrations, export state, and server logs captured even when tests fail. A pull request that changes verified NFSv3 behavior should have both server jobs passing, or the PR should explain why one is not relevant.
 

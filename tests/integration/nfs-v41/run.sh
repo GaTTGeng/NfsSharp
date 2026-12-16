@@ -31,4 +31,4 @@ for attempt in {1..30}; do
 done
 docker exec "$id" rpcinfo -n 2049 -t 127.0.0.1 100003 4 | tee "$results/rpcinfo.txt"
 
-bash tests/integration/nfs-v41/run-tests.sh "$results"
+bash tests/integration/nfs-v41/run-tests.sh "$results" ganesha-mem

@@ -6,7 +6,7 @@ namespace NfsSharp.Client;
 
 /// <summary>
 /// An NFSv4.1 forechannel session on an exclusive RPC connection without retries.
-/// The caller owns the transport. No public client, backchannel or state reclaim.
+/// The caller owns the transport. No backchannel or recovery of prior state.
 /// </summary>
 internal sealed class NfsV41Session
 {
@@ -24,6 +24,8 @@ internal sealed class NfsV41Session
     private bool _closed;
 
     internal bool IsRetired => _slot.IsRetired;
+    internal ulong ClientId => _client;
+    internal int MaxWritePayload => (int)_fore.MaxRequestSize - 1024;
     internal int MaxResultPayload => (int)_fore.MaxResponseSize - AuthSysEnvelopeAllowance;
 
     private NfsV41Session(IRpcCallClient rpc, ulong client, byte[] id, NfsV41ChannelAttributes fore)
@@ -67,13 +69,15 @@ internal sealed class NfsV41Session
             throw new NfsException("NFSv4.1 COMPOUND exceeds the negotiated operation limit.");
 
         var suffix = new XdrWriter();
+        var cacheReply = false;
         var expected = new NfsV4Op[operations.Length + 1];
         expected[0] = NfsV4Op.Sequence;
         for (var i = 0; i < operations.Length; i++)
         {
             var (op, encode) = operations[i];
-            if (!IsMetadataOperation(op))
-                throw new NfsException($"NFSv4.1 operation {op} is not available on the metadata session.");
+            if (!IsSupportedOperation(op))
+                throw new NfsException($"NFSv4.1 operation {op} is not available in this session.");
+            cacheReply |= NeedsCachedReply(op);
             expected[i + 1] = op;
             suffix.UInt((uint)op);
             encode?.Invoke(suffix);
@@ -82,6 +86,8 @@ internal sealed class NfsV41Session
         var paddedTag = (Encoding.UTF8.GetByteCount(tag) + 3L) & ~3L;
         if (AuthSysEnvelopeAllowance + paddedTag + SequenceAndCompoundWords * 4 + arguments.Length > _fore.MaxRequestSize)
             throw new NfsException("NFSv4.1 COMPOUND exceeds the negotiated request size.");
+        if (cacheReply && _fore.MaxResponseSizeCached < 1024)
+            throw new NfsException("NFSv4.1 negotiated insufficient reply cache for file-state operations.");
 
         await _lifetime.WaitAsync(ct);
         try
@@ -104,7 +110,7 @@ internal sealed class NfsV41Session
             request.UInt(ticket.SequenceId);
             request.UInt(ticket.SlotId);
             request.UInt(0); // only slot zero is in use
-            request.Bool(false);
+            request.Bool(cacheReply);
             request.Raw(arguments);
             var reply = await CallAsync(_rpc, request, tag, expected, _fore.MaxResponseSize, token);
             if (reply.Results.Count == 0 || reply.Results[0].Status != 0)
@@ -144,9 +150,16 @@ internal sealed class NfsV41Session
         }
     }
 
-    private static bool IsMetadataOperation(NfsV4Op op) =>
+    private static bool IsSupportedOperation(NfsV4Op op) =>
         op is NfsV4Op.PutRootFh or NfsV4Op.Putfh or NfsV4Op.Lookup or
-            NfsV4Op.GetFh or NfsV4Op.GetAttr or NfsV4Op.ReadDir or NfsV4Op.SecInfo;
+            NfsV4Op.GetFh or NfsV4Op.GetAttr or NfsV4Op.ReadDir or NfsV4Op.SecInfo or
+            NfsV4Op.ReclaimComplete or NfsV4Op.Read or NfsV4Op.Create or NfsV4Op.Open or
+            NfsV4Op.Write or NfsV4Op.Commit or NfsV4Op.Close or NfsV4Op.Remove or
+            NfsV4Op.SaveFh or NfsV4Op.Rename;
+
+    private static bool NeedsCachedReply(NfsV4Op op) =>
+        op is NfsV4Op.ReclaimComplete or NfsV4Op.Create or NfsV4Op.Open or NfsV4Op.Write or
+            NfsV4Op.Commit or NfsV4Op.Close or NfsV4Op.Remove or NfsV4Op.Rename;
 
     // RFC 8881 §18.35. Use an independent owner and verifier, not a persistent
     // machine identity. Never adopt or tear down a previously confirmed owner.

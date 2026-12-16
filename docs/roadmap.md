@@ -110,7 +110,7 @@ Deliver by minor version, not as one broad NFSv4 claim:
 2. **v4.1:** EXCHANGE_ID, CREATE_SESSION, SEQUENCE, slot management, session recovery, and backchannel/callback strategy.
 3. **v4.2:** SEEK, ALLOCATE, DEALLOCATE, COPY, CLONE, and only the advanced operations whose state and error semantics have real-server evidence.
 
-Each minor-version issue must name supported operations, server(s), auth mode, recovery expectations, and explicit unsupported operations. The direct v4.0 TCP/AUTH_SYS profile promises manual reconnection, not automatic replay, lease reclaim or a full v4.0 implementation. Ganesha production VFS coverage, lease recovery and broader server/authentication scenarios require separate evidence. v4.1 currently exposes only experimental direct metadata operations; v4.2 remains unsupported.
+Each minor-version issue must name supported operations, server(s), auth mode, recovery expectations, and explicit unsupported operations. The direct v4.0 TCP/AUTH_SYS profile promises manual reconnection, not automatic replay, lease reclaim or a full v4.0 implementation. Ganesha production VFS coverage, lease recovery and broader server/authentication scenarios require separate evidence. The v4.1 direct file and metadata helpers remain experimental; v4.2 remains unsupported.
 
 ### M6 — Public SDK Hardening (cross-cutting)
 
