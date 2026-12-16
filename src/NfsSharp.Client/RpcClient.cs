@@ -305,6 +305,9 @@ internal sealed class RpcClient : IRpcCallClient, IAsyncDisposable
             throw new NfsException("The pNFS fixture connection does not use its preapproved AUTH_SYS identity.");
     }
 
+    internal (uint Generation, RpcSecGssService Service) RequireProtectedV4Kerberos() =>
+        _gssSession.RequireProtectedV4Kerberos();
+
     private void EnsureCallbackAuthSys()
     {
         if (_options.GssMechanism is not null || _options.GssMechanismFactory is not null ||

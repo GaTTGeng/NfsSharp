@@ -50,6 +50,33 @@ internal sealed class RpcSecGssSession
         }
     }
 
+    /// <summary>Reads the already established protected NFSv4 Kerberos profile without negotiating anything.</summary>
+    internal (uint Generation, RpcSecGssService Service) RequireProtectedV4Kerberos()
+    {
+        RpcSecGssContext context;
+        uint generation;
+        lock (_stateLock)
+        {
+            if (_nfsMajorVersion != 4 || _disposed || _rejectedAuthStatus is not null || _context is not
+                { Service: RpcSecGssService.Integrity or RpcSecGssService.Privacy } current)
+                throw new NfsException("SECINFO_NO_NAME requires an existing protected NFSv4 Kerberos context.");
+            context = current;
+            generation = _contextGeneration;
+        }
+
+        // This method is invoked only by the explicit v4.2 query. Do not
+        // execute the caller's mechanism property under the context-state lock.
+        if (!NfsV4SecInfoWire.IsKerberosV5Oid(InvokeMechanism(() => context.Mechanism.MechanismOid, "read mechanism OID")))
+            throw new NfsException("SECINFO_NO_NAME requires the Kerberos V5 mechanism.");
+        lock (_stateLock)
+        {
+            if (_disposed || _rejectedAuthStatus is not null || _contextGeneration != generation ||
+                !ReferenceEquals(_context, context))
+                throw new NfsException("The protected Kerberos context changed.");
+            return (generation, context.Service);
+        }
+    }
+
     /// <summary>Whether RPC data calls must use GSS or fail closed instead of falling back to AUTH_SYS.</summary>
     internal bool RequiresGss
     {
