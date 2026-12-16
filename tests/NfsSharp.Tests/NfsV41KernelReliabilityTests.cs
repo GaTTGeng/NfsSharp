@@ -71,7 +71,8 @@ public sealed class NfsV41KernelReliabilityTests
         var data = "committed through the first session"u8.ToArray();
 
         await using var before = await NfsV4Client.ConnectAsync("127.0.0.1", 1, Owner, ct);
-        await before.CreateAsync(Export, directoryName, NfsV4FType.Dir, null, ct);
+        // An omitted mode is server-defined; use a private directory owned by the non-root test user.
+        await before.CreateAsync(Export, directoryName, NfsV4FType.Dir, new NfsSetAttributes { Mode = 0x1C0 }, ct);
         try
         {
             await before.CreateAsync(directory, "data", NfsV4FType.Reg, null, ct);
