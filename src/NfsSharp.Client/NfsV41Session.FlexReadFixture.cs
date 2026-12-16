@@ -149,7 +149,7 @@ internal sealed partial class NfsV41Session
 
     private Task<NfsV4CompoundResponse> FixtureAsync(string tag, CancellationToken ct,
         params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations) =>
-        CompoundProfileAsync(tag, ct, null, null, null, pnfsReadFixture: true, operations);
+        CompoundProfileAsync(tag, ct, null, null, null, pnfsReadFixture: true, protectedSecInfo: false, operations);
 
     private void EncodeReadOpen(XdrWriter w)
     {

@@ -137,11 +137,11 @@ internal sealed partial class NfsV41Session
     private Task<NfsV4CompoundResponse> CompoundCoreAsync(string tag, CancellationToken ct,
         Action<NfsV41SingleSlot.Request>? beforeDispatch, Action<NfsV4CompoundResponse>? afterReply,
         Action? checkWhileOwningSlot, params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations) =>
-        CompoundProfileAsync(tag, ct, beforeDispatch, afterReply, checkWhileOwningSlot, false, operations);
+        CompoundProfileAsync(tag, ct, beforeDispatch, afterReply, checkWhileOwningSlot, false, false, operations);
 
     private async Task<NfsV4CompoundResponse> CompoundProfileAsync(string tag, CancellationToken ct,
         Action<NfsV41SingleSlot.Request>? beforeDispatch, Action<NfsV4CompoundResponse>? afterReply,
-        Action? checkWhileOwningSlot, bool pnfsReadFixture, params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations)
+        Action? checkWhileOwningSlot, bool pnfsReadFixture, bool protectedSecInfo, params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations)
     {
         ct.ThrowIfCancellationRequested();
         tag = PrepareTag(tag, _minorVersion);
@@ -157,6 +157,7 @@ internal sealed partial class NfsV41Session
             var (op, encode) = operations[i];
             if (!IsSupportedOperation(op) && !(pnfsReadFixture && _pnfsMetadataOnly &&
                 op is (NfsV4Op.Open or NfsV4Op.Close or NfsV4Op.LayoutGet or NfsV4Op.Getdeviceinfo or NfsV4Op.LayoutReturn)) &&
+                !(protectedSecInfo && _minorVersion == 2 && i == 1 && operations is [(NfsV4Op.Putfh, _), (NfsV4Op.SecInfoNoName, _)]) &&
                 !(_minorVersion == 2 && _backchannel is not null && checkWhileOwningSlot is not null &&
                   op is (NfsV4Op.OffloadStatus or NfsV4Op.OffloadCancel)))
                 throw new NfsException($"NFSv4.{_minorVersion} operation {op} is not available in this session.");
