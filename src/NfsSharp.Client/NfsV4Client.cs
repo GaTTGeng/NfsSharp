@@ -317,19 +317,27 @@ public sealed class NfsV4Client : IAsyncDisposable
         foreach (var part in SplitPath(path))
             ops.Add(MakeLookupOp(part));
         ops.Add(MakeOp(NfsV4Op.GetFh));
+        var resolved = await CompoundAsync(new NfsV4CompoundRequest { Tag = "readdir-handle", Operations = ops }, ct);
+        EnsureCompoundOk(resolved, "READDIR handle lookup");
+        var handle = resolved.Results[^1].Data!.Opaque(128);
+        if (handle.Length == 0)
+            throw new NfsException("Empty NFSv4 READDIR file handle.");
+
+        // Use PUTFH for the first page as well as continuation. Some servers select
+        // different cookie formats for a path-derived handle and a decoded handle.
+        var put = MakeOp(NfsV4Op.Putfh, w => w.Opaque(handle));
         var entries = new List<NfsV4DirEntry>();
         var seen = new HashSet<ulong>();
         var verifier = new byte[8];
         ulong cookie = 0;
-        byte[]? handle = null;
         while (true)
         {
-            ops.Add(MakeReadDirOp(cookie, verifier));
-            var response = await CompoundAsync(new NfsV4CompoundRequest { Tag = "readdir", Operations = ops }, ct);
+            var response = await CompoundAsync(new NfsV4CompoundRequest
+            {
+                Tag = "readdir",
+                Operations = [put, MakeReadDirOp(cookie, verifier)]
+            }, ct);
             EnsureCompoundOk(response, "READDIR");
-            handle ??= response.Results[^2].Data!.Opaque(128);
-            if (handle.Length == 0)
-                throw new NfsException("Empty NFSv4 READDIR file handle.");
 
             var page = response.Results[^1].Data!;
             if (page.Remaining > _options.ReaddirCount)
@@ -350,8 +358,6 @@ public sealed class NfsV4Client : IAsyncDisposable
             if (page.Bool()) return entries;
             if (start == entries.Count)
                 throw new NfsException("NFSv4 READDIR made no progress.");
-            // Continue on the same directory object even if its path was renamed.
-            ops = [MakeOp(NfsV4Op.Putfh, w => w.Opaque(handle))];
         }
     }
 
