@@ -298,6 +298,13 @@ internal sealed class RpcClient : IRpcCallClient, IAsyncDisposable
             throw new NfsException("The RPC connection changed while enabling callbacks.");
     }
 
+    internal void EnsureFlexFixtureIdentity(uint userId, uint groupId)
+    {
+        EnsureDedicatedConnectionForBackchannel();
+        if (_options.UserId != userId || _options.GroupId != groupId || _options.AuxiliaryGroups.Count != 0)
+            throw new NfsException("The pNFS fixture connection does not use its preapproved AUTH_SYS identity.");
+    }
+
     private void EnsureCallbackAuthSys()
     {
         if (_options.GssMechanism is not null || _options.GssMechanismFactory is not null ||
