@@ -43,6 +43,22 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
     }
 
     [NfsV42IntegrationFact]
+    public async Task ReadsOptionalAttributePresenceWithoutRequestingSecurityLabels()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var ct = timeout.Token;
+        await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
+        {
+            PortmapPort = 0, EnableExperimentalNfsV42 = true
+        }, ct);
+        var result = await client.GetRecommendedV42AttributesAsync("/export", ct);
+        Assert.Null(result.SecurityLabel);
+        output.WriteLine($"Requested recommendations returned: SPACE_FREED={result.SpaceFreed.HasValue}, " +
+            $"CHANGE_ATTR_TYPE={result.ChangeAttrType.HasValue}.");
+        // Both attributes are optional. Omission is not a capability statement.
+    }
+
+    [NfsV42IntegrationFact]
     public async Task ReadsMetadataOnMinorTwoAndReleasesTheSession()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));

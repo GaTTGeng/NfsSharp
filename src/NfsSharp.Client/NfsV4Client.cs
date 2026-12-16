@@ -794,6 +794,33 @@ public sealed class NfsV4Client : IAsyncDisposable
         return response.Results[^1].Data!;
     }
 
+    // Experimental internal query. Never print or otherwise surface opaque policy labels.
+    internal async Task<NfsV42Attributes> GetRecommendedV42AttributesAsync(
+        string path, CancellationToken ct, bool includeSecurityLabel = false)
+    {
+        RequireV42("NFSv4.2 GETATTR recommendations");
+        const int maxLabelBytes = 4096;
+        var attributes = RecommendedV42AttributeMask(includeSecurityLabel);
+        var operations = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
+        foreach (var part in SplitPath(path))
+            operations.Add(MakeLookupOp(part));
+        operations.Add(MakeOp(NfsV4Op.GetAttr, attributes.Encode));
+        var response = await HelperCompoundAsync(new NfsV4CompoundRequest
+        {
+            Tag = "v42-recommended-attributes",
+            Operations = operations
+        }, ct);
+        EnsureCompoundOk(response, "GETATTR");
+        var result = NfsV42Attributes.Decode(response.Results[^1].Data!, includeSecurityLabel ? maxLabelBytes : 0);
+        if (!includeSecurityLabel && result.SecurityLabel is not null)
+            throw new NfsException("GETATTR returned an unrequested security label.");
+        return result;
+    }
+
+    internal static NfsV4Bitmap RecommendedV42AttributeMask(bool includeSecurityLabel) => includeSecurityLabel
+        ? NfsV4Bitmap.Of(NfsV4Attr.SpaceFreed, NfsV4Attr.ChangeAttrType, NfsV4Attr.SecLabel)
+        : NfsV4Bitmap.Of(NfsV4Attr.SpaceFreed, NfsV4Attr.ChangeAttrType);
+
     private void RequireV42(string operation)
     {
         if (_minorVersion != 2)
