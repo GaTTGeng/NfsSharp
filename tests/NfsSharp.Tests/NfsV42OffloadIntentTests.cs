@@ -43,8 +43,23 @@ public sealed class NfsV42OffloadIntentTests
         Assert.Equal(NfsV42OffloadDisposition.Active, intent.ObserveStatus(Session, Destination, State, new(2, null)));
         Assert.Equal(2UL, intent.LatestActiveCount);
         Assert.False(intent.Completion.IsCompleted);
-        Assert.Equal(NfsV42OffloadDisposition.Completed, intent.ObserveStatus(Session, Destination, State, new(3, 28)));
+        Assert.Equal(NfsV42OffloadDisposition.TerminalReported, intent.ObserveStatus(Session, Destination, State, new(3, 28)));
+        Assert.False(intent.Completion.IsCompleted);
+        Assert.False(intent.TryBeginCancel());
+        Assert.Equal(NfsV42OffloadDisposition.Completed,
+            intent.ObserveCallback(Notify(early: false) with { Outcome = new NfsV42OffloadFailure(28, 3) }));
         Assert.Equal(new NfsV42OffloadCompletion(NfsV42OffloadEnd.Reported, 28, 3), await intent.Completion);
+    }
+
+    [Fact]
+    public async Task InconsistentStatusAndCallbackCannotConfirmDurableBytes()
+    {
+        var intent = Create();
+        intent.BindCopyReply(Initiator, State);
+        Assert.Equal(NfsV42OffloadDisposition.TerminalReported,
+            intent.ObserveStatus(Session, Destination, State, new(3, 28)));
+        Assert.Equal(NfsV42OffloadDisposition.Rejected, intent.ObserveCallback(Notify(early: false)));
+        Assert.Equal(NfsV42OffloadEnd.InvalidCorrelation, (await intent.Completion).End);
     }
 
     [Theory]

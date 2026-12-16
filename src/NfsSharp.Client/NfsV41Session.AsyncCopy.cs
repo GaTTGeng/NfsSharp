@@ -13,7 +13,8 @@ internal sealed partial class NfsV41Session
 
     // The caller retains both matching OPENs until this method returns.
     internal async Task<ulong> CopyWithOffloadAsync(ReadOnlyMemory<byte> source, ReadOnlyMemory<byte> destination,
-        NfsV42CopyRange range, CancellationToken cancellationToken)
+        NfsV42CopyRange range, CancellationToken cancellationToken,
+        NfsV42OffloadControlMailbox? controls = null)
     {
         ValidatePrivateAsyncCopyRange(range.SourceOffset, range.DestinationOffset, range.Count);
         if (source.Length is < 1 or > 128 || destination.Length is < 1 or > 128 ||
@@ -43,7 +44,7 @@ internal sealed partial class NfsV41Session
                 intent = new(initiator, destinationHandle, range.Count, MaxPrivateAsyncCopyBytes);
                 backchannel.ReserveOffload(intent);
                 uncertain = true;
-            }, BindCopyReply, (NfsV4Op.Putfh, w => w.Opaque(sourceHandle)), (NfsV4Op.SaveFh, null),
+            }, BindCopyReply, null, (NfsV4Op.Putfh, w => w.Opaque(sourceHandle)), (NfsV4Op.SaveFh, null),
                 (NfsV4Op.Putfh, w => w.Opaque(destinationHandle)),
                 (NfsV4Op.Copy, w => range.EncodeIntraServerCopy(w, consecutive: true, synchronous: false)));
             if (copied.Status != NfsV4Status.Ok)
@@ -66,6 +67,11 @@ internal sealed partial class NfsV41Session
             if (ReportedCallbackPathDown && !intent.Completion.IsCompleted)
                 throw new NfsException("The server reported its callback path down; completion is unknown.");
             var completion = await intent.Completion.WaitAsync(ct);
+            if (completion.End == NfsV42OffloadEnd.Canceled)
+            {
+                uncertain = false;
+                throw new NfsException("The server accepted asynchronous COPY cancellation; the destination may contain partial data.");
+            }
             if (completion is not { End: NfsV42OffloadEnd.Reported, Status: uint status })
                 throw new NfsException("Asynchronous COPY could not verify callback correlation. Verify the destination before retrying.");
             uncertain = false; // Verified terminal state; no active transfer remains.
@@ -128,7 +134,9 @@ internal sealed partial class NfsV41Session
                 id.AsSpan().SequenceEqual(range.Destination.Data))
                 throw new NfsException("COPY did not return a distinct offload stateid.");
 
-            intent.BindCopyReply(initiator, transfer);
+            if (intent.BindCopyReply(initiator, transfer) == NfsV42OffloadDisposition.Bound &&
+                !ReportedCallbackPathDown)
+                controls?.TryPublish(CreateOffloadControls(intent, initiator, destinationHandle, transfer));
         }
     }
 
