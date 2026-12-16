@@ -63,6 +63,9 @@ public sealed class NfsV41IntegrationTests
         Assert.Contains("Raw COMPOUND is not available", gated.Message);
         Assert.Null(gated.Status);
         Assert.Empty(await client.ReadDirAsync("/export", ct));
+        var parallel = await Task.WhenAll(Enumerable.Range(0, 8).Select(
+            _ => client.GetAttributesAsync("/export", ct)));
+        Assert.All(parallel, attributes => Assert.Equal(NfsV4FType.Dir, attributes.Type));
     }
 
     [NfsV41IntegrationFact]

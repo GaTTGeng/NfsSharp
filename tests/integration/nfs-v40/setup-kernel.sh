@@ -58,6 +58,8 @@ apt_ubuntu() {
 install -d -m 0755 -- "$export_root/export" /etc/exports.d /etc/nfs.conf.d
 if [[ "$profile" == v40 ]]; then
     printf '%s\n' 'NfsSharp disposable Linux kernel NFSv4.0 fixture' > "$export_root/.nfssharp-fixture"
+else
+    printf '%s\n' 'NfsSharp disposable Linux kernel NFSv4.1 fixture' > "$export_root/.nfssharp-fixture"
 fi
 printf '%s\n' "$export_root 127.0.0.1($mode,sync,fsid=0,sec=sys,insecure,no_subtree_check,$squash)" > "$export_config"
 if [[ "$profile" == v41-metadata ]]; then

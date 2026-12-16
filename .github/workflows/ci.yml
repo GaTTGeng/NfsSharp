@@ -437,6 +437,8 @@ jobs:
             2>&1 | tee "$NFS_V41_RESULTS_DIR/setup.log"
       - name: Exercise the v4.1 session and experimental file operations
         run: bash tests/integration/nfs-v41/run-tests.sh "$NFS_V41_RESULTS_DIR" linux-kernel
+      - name: Verify Linux NFSv4.1 permissions and explicit reconnect after restart
+        run: bash tests/integration/nfs-v41/run-tests.sh "$NFS_V41_RESULTS_DIR/kernel" kernel-reliability
       - name: Capture Linux kernel NFSv4.1 evidence
         if: always()
         run: |

@@ -3,8 +3,8 @@ using NfsSharp.Protocol;
 namespace NfsSharp.Client;
 
 /// <summary>
-/// Local ownership policy for one forechannel slot in one session. No session
-/// negotiation, transport, retries or recovery. Not wired into NfsV4Client.
+/// Local ownership policy for one forechannel slot in one session. Negotiation
+/// and transport are owned by the caller. There are no retries or recovery.
 /// </summary>
 internal sealed class NfsV41SingleSlot
 {

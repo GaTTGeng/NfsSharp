@@ -286,4 +286,52 @@ public sealed class NfsV41MetadataSessionTests
         await session.CloseAsync(CancellationToken.None);
         peer.Verify();
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MissingWriteReplyRetiresTheSessionWithoutRepeatingTheCompound(bool timeout)
+    {
+        Exception missing = timeout
+            ? new NfsException("RPC command timed out.", new TimeoutException())
+            : new IOException("The test stream closed before the reply.");
+        byte[] handle = [1, 2, 3];
+        byte[] stateOther = [.. Enumerable.Range(0, 12).Select(i => (byte)i)];
+        byte[] data = "ordinary test file"u8.ToArray();
+        var write = Call(53, (r, _) =>
+        {
+            Assert.Equal(Session, r.FixedBytes(16));
+            Assert.Equal(1u, r.UInt());
+            Assert.Equal(0u, r.UInt());
+            Assert.Equal(0u, r.UInt());
+            Assert.True(r.Bool());
+            Assert.Equal(22u, r.UInt()); // PUTFH
+            Assert.Equal(handle, r.Opaque(128));
+            Assert.Equal(38u, r.UInt()); // WRITE
+            Assert.Equal(1u, r.UInt());
+            Assert.Equal(stateOther, r.FixedBytes(12));
+            Assert.Equal(0UL, r.ULong());
+            Assert.Equal(2u, r.UInt()); // FILE_SYNC4
+            Assert.Equal(data, r.Opaque(128));
+            Assert.Equal(5u, r.UInt()); // COMMIT
+            Assert.Equal(0UL, r.ULong());
+            Assert.Equal((uint)data.Length, r.UInt());
+            Assert.Equal(0, r.Remaining);
+            throw missing;
+        });
+        var peer = new Peer(Register(), Create(), write);
+        var session = await NfsV41Session.OpenAsync(peer, CancellationToken.None);
+
+        var error = await Assert.ThrowsAsync<NfsException>(() => session.CompoundAsync("write", CancellationToken.None,
+            (NfsV4Op.Putfh, w => w.Opaque(handle)),
+            (NfsV4Op.Write, w => { w.UInt(1); w.FixedBytes(stateOther); w.ULong(0); w.UInt(2); w.Opaque(data); }),
+            (NfsV4Op.Commit, w => { w.ULong(0); w.UInt((uint)data.Length); })));
+        Assert.Contains("completion is unknown", error.Message);
+        Assert.Same(missing, error.InnerException);
+        Assert.True(session.IsRetired);
+        var retired = await Assert.ThrowsAsync<NfsException>(() =>
+            session.CompoundAsync("later", CancellationToken.None, (NfsV4Op.PutRootFh, null)));
+        Assert.Contains("slot retired", retired.Message);
+        peer.Verify();
+    }
 }
