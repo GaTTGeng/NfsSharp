@@ -546,6 +546,11 @@ jobs:
         env:
           NFSSHARP_NFSV42_BACKEND: linux-kernel
         run: bash tests/integration/nfs-v42/run-linux-async-copy-tests.sh "$NFS_V42_RESULTS_DIR/async-copy"
+      - name: Record Linux pNFS fixture prerequisites (inventory only)
+        if: always() && matrix.id == 'linux-kernel'
+        env:
+          NFSSHARP_NFSV42_BACKEND: linux-kernel
+        run: bash tests/integration/nfs-v42/report-linux-pnfs-preflight.sh "$NFS_V42_RESULTS_DIR/pnfs-preflight"
       - name: Capture Linux kernel fixture evidence
         if: always() && matrix.id == 'linux-kernel'
         run: |
