@@ -23,6 +23,8 @@ The recommended entry point for applications is `NfsSharp.Client.NfsClient`, con
 NFSv3 over TCP is the primary supported protocol. The NFSv4 surface is experimental and does not yet carry the same compatibility and integration guarantees.
 The experimental `NfsV4Client` currently sends AUTH_SYS only. `ConnectAsync` rejects RPCSEC_GSS options or a nonzero minor version before network access. `CompoundAsync` requires `NfsV4CompoundRequest.MinorVersion` to be `0` (the default); it no longer ignores a conflicting value. These local rejections throw `NfsException` without a server status. The [minor-version matrix](nfs-compatibility.md#nfsv4-boundary) lists verified v4.0 operations and their limits.
 
+For `GetAttributesAsync` and each `ReadDirAsync` entry, `NfsV4Fattr.HasAttribute(NfsV4Attr.Size)` (or another attribute number) checks whether that specific reply supplied the value. For example, an omitted size and a returned size of zero both read as `Size == 0`; only the latter has the Size bit set. This is not the server's supported-attributes list.
+
 `NfsV4SessionInfo` is a protocol model only. No public client creates a v4.1 session. On a v4.0 connection, `CompoundAsync` rejects declared opcodes outside 3–39. The [five v4.2 helpers](nfs-compatibility.md#nfsv42-advanced-operations) also throw `NfsException` locally, without sending an RPC.
 
 NFSv3 transient transport retries are conservative: automatic reconnect/retry is limited to retry-safe discovery, mount negotiation, read-only NFS procedures, and `COMMIT`. Mutating procedures such as `SETATTR`, `WRITE`, `CREATE`, `REMOVE`, `RENAME`, and link creation surface the transport failure to the caller instead of being replayed automatically.
