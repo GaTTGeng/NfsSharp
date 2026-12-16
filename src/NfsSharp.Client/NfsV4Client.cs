@@ -970,6 +970,20 @@ public sealed class NfsV4Client : IAsyncDisposable
         }, ct);
     }
 
+    // Only a private client borrowed from an already negotiated callback session
+    // can reach this path. The public synchronous CopyAsync remains unchanged.
+    internal Task<ulong> CopyWithOffloadAsync(string sourcePath, ulong sourceOffset,
+        string destinationPath, ulong destinationOffset, ulong count, CancellationToken ct)
+    {
+        NfsV41Session.ValidatePrivateAsyncCopyRange(sourceOffset, destinationOffset, count);
+        if (_v41 is not { HasPrivateCopyBackchannel: true } session)
+            throw new NfsException("Private asynchronous COPY requires a working negotiated backchannel.");
+
+        return WithCopyFilesAsync(sourcePath, sourceOffset, destinationPath, destinationOffset, count,
+            (source, destination, range) => session.CopyWithOffloadAsync(
+                new XdrReader(source.Args!).Opaque(128), new XdrReader(destination.Args!).Opaque(128), range, ct), ct);
+    }
+
     /// <summary>Clone all source bytes to an existing destination file (experimental v4.2).</summary>
     public Task CloneAsync(string srcPath, string dstPath, CancellationToken ct) =>
         CloneRangeAsync(srcPath, 0, dstPath, 0, 0, ct);
