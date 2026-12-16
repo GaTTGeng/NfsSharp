@@ -1,0 +1,240 @@
+using System.Security.Cryptography;
+using System.Text;
+using NfsSharp.Protocol;
+
+namespace NfsSharp.Client;
+
+/// <summary>
+/// An NFSv4.1 forechannel session on an exclusive RPC connection without retries.
+/// The caller owns the transport. No public client, backchannel or state reclaim.
+/// </summary>
+internal sealed class NfsV41Session
+{
+    private const int AuthSysEnvelopeAllowance = 512;
+    private const int SequenceAndCompoundWords = 12;
+    private static readonly NfsV41ChannelAttributes Channel = new(0, 65536, 65536, 4096, 16, 1, null);
+    private static readonly NfsV41CreateSessionChannels Offer = new(Channel, Channel);
+
+    private readonly IRpcCallClient _rpc;
+    private readonly ulong _client;
+    private readonly byte[] _id;
+    private readonly NfsV41ChannelAttributes _fore;
+    private readonly NfsV41SingleSlot _slot;
+    private readonly SemaphoreSlim _lifetime = new(1, 1);
+    private bool _closed;
+
+    private NfsV41Session(IRpcCallClient rpc, ulong client, byte[] id, NfsV41ChannelAttributes fore)
+    {
+        _rpc = rpc;
+        _client = client;
+        _id = id;
+        _fore = fore;
+        _slot = new NfsV41SingleSlot(id);
+    }
+
+    internal static async Task<NfsV41Session> OpenAsync(IRpcCallClient rpc, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(rpc);
+        var (client, sequence) = await ExchangeAsync(rpc, ct);
+        var created = await CreateAsync(rpc, client, sequence, ct);
+        var fore = created.Channels.Fore;
+        var session = new NfsV41Session(rpc, client, created.Id, fore);
+        try
+        {
+            created.Channels.ValidateReplyLimits(Offer);
+            if (fore.MaxRequests < 1 || fore.MaxOperations < 4 ||
+                fore.MaxRequestSize < 1024 || fore.MaxResponseSize < 1024)
+                throw new NfsException("CREATE_SESSION negotiated insufficient forechannel resources.");
+            return session;
+        }
+        catch
+        {
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try { await session.CloseAsync(cleanup.Token); }
+            catch { /* Preserve the negotiation failure. */ }
+            throw;
+        }
+    }
+
+    internal async Task<NfsV4CompoundResponse> CompoundAsync(string tag, CancellationToken ct,
+        params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (operations.Length + 1 > _fore.MaxOperations)
+            throw new NfsException("NFSv4.1 COMPOUND exceeds the negotiated operation limit.");
+
+        var suffix = new XdrWriter();
+        var expected = new NfsV4Op[operations.Length + 1];
+        expected[0] = NfsV4Op.Sequence;
+        for (var i = 0; i < operations.Length; i++)
+        {
+            var (op, encode) = operations[i];
+            if (!IsMetadataOperation(op))
+                throw new NfsException($"NFSv4.1 operation {op} is not available on the metadata session.");
+            expected[i + 1] = op;
+            suffix.UInt((uint)op);
+            encode?.Invoke(suffix);
+        }
+        var arguments = suffix.ToArray();
+        var paddedTag = (Encoding.UTF8.GetByteCount(tag) + 3L) & ~3L;
+        if (AuthSysEnvelopeAllowance + paddedTag + SequenceAndCompoundWords * 4 + arguments.Length > _fore.MaxRequestSize)
+            throw new NfsException("NFSv4.1 COMPOUND exceeds the negotiated request size.");
+
+        await _lifetime.WaitAsync(ct);
+        try
+        {
+            if (_closed)
+                throw new NfsException("NFSv4.1 session is closed.");
+            return await _slot.ExecuteOnceAsync(DispatchAsync, ct);
+        }
+        finally
+        {
+            _lifetime.Release();
+        }
+
+        async Task<NfsV41SingleSlot.Reply<NfsV4CompoundResponse>> DispatchAsync(
+            NfsV41SingleSlot.Request ticket, CancellationToken token)
+        {
+            var request = Header(tag, expected.Length);
+            request.UInt((uint)NfsV4Op.Sequence);
+            request.FixedBytes(ticket.SessionId.Span);
+            request.UInt(ticket.SequenceId);
+            request.UInt(ticket.SlotId);
+            request.UInt(0); // only slot zero is in use
+            request.Bool(false);
+            request.Raw(arguments);
+            var reply = await CallAsync(_rpc, request, tag, expected, _fore.MaxResponseSize, token);
+            if (reply.Results.Count == 0 || reply.Results[0].Status != 0)
+                return new(reply.Status, default, reply);
+            var sequence = reply.Results[0].Data!;
+            var id = sequence.FixedBytes(16);
+            var number = sequence.UInt();
+            var echo = new NfsV41SingleSlot.Request(id, sequence.UInt(), number);
+            sequence.UInt(); // highest slot accepted, always covers slot zero
+            sequence.UInt(); // target highest slot, no additional slots requested
+            var flags = sequence.UInt();
+            // RFC 8881 §18.46. These operations need no backchannel or recallable state.
+            const uint callbackPathDown = 1;
+            if ((flags & ~callbackPathDown) != 0)
+                throw new NfsException($"Unsupported SEQUENCE status flags: {flags}.");
+            reply.Results.RemoveAt(0); // Return the requested operations, not the session header.
+            return new(0, echo, reply);
+        }
+    }
+
+    internal async Task CloseAsync(CancellationToken ct)
+    {
+        await _lifetime.WaitAsync(ct);
+        try
+        {
+            if (_closed) return;
+            _closed = true;
+            // Destroy only the verified session and release its client ID only after that succeeds.
+            var destroyed = await SingleAsync(_rpc, NfsV4Op.DestroySession, w => w.FixedBytes(_id), ct);
+            End(destroyed);
+            var released = await SingleAsync(_rpc, NfsV4Op.DestroyClientId, w => w.ULong(_client), ct);
+            End(released);
+        }
+        finally
+        {
+            _lifetime.Release();
+        }
+    }
+
+    private static bool IsMetadataOperation(NfsV4Op op) =>
+        op is NfsV4Op.PutRootFh or NfsV4Op.Putfh or NfsV4Op.Lookup or
+            NfsV4Op.GetFh or NfsV4Op.GetAttr or NfsV4Op.ReadDir or NfsV4Op.SecInfo;
+
+    // RFC 8881 §18.35. Use an independent owner and verifier, not a persistent
+    // machine identity. Never adopt or tear down a previously confirmed owner.
+    private static async Task<(ulong Client, uint Sequence)> ExchangeAsync(IRpcCallClient rpc, CancellationToken ct)
+    {
+        var reply = await SingleAsync(rpc, NfsV4Op.ExchangeId, w =>
+        {
+            w.FixedBytes(RandomNumberGenerator.GetBytes(8));
+            w.Opaque(RandomNumberGenerator.GetBytes(16));
+            w.UInt(0x10000); // USE_NON_PNFS
+            w.UInt(0); // SP4_NONE
+            w.UInt(0); // no implementation ID
+        }, ct);
+        var client = reply.ULong();
+        var sequence = reply.UInt();
+        var flags = reply.UInt();
+        if ((flags & 0x80000000) != 0 || (flags & 0x70000) != 0x10000 || reply.UInt() != 0)
+            throw new NfsException("EXCHANGE_ID requires a fresh non-pNFS client with SP4_NONE.");
+        reply.ULong(); // server owner minor ID
+        reply.SkipOpaque(1024); // server owner major ID
+        reply.SkipOpaque(1024); // server scope
+        var count = reply.UInt();
+        if (count > 1)
+            throw new NfsException("EXCHANGE_ID returned multiple implementation IDs.");
+        if (count == 1)
+        {
+            reply.SkipOpaque(1024);
+            reply.SkipOpaque(1024);
+            reply.ULong();
+            if (reply.UInt() >= 1_000_000_000)
+                throw new NfsException("Invalid EXCHANGE_ID implementation date.");
+        }
+        End(reply);
+        return (client, sequence);
+    }
+
+    private static async Task<(byte[] Id, NfsV41CreateSessionChannels Channels)> CreateAsync(
+        IRpcCallClient rpc, ulong client, uint sequence, CancellationToken ct)
+    {
+        var reply = await SingleAsync(rpc, NfsV4Op.CreateSession, w =>
+        {
+            w.ULong(client);
+            w.UInt(sequence);
+            w.UInt(0); // no persistence, backchannel binding or RDMA
+            Offer.Encode(w);
+            w.UInt(0); // no callback program
+            w.UInt(0); // no callback credentials
+        }, ct);
+        var id = reply.FixedBytes(16);
+        if (reply.UInt() != sequence || reply.UInt() != 0)
+            throw new NfsException("Unexpected CREATE_SESSION sequence or flags.");
+        var channels = NfsV41CreateSessionChannels.Decode(reply);
+        End(reply);
+        return (id, channels);
+    }
+
+    private static async Task<XdrReader> SingleAsync(IRpcCallClient rpc, NfsV4Op op,
+        Action<XdrWriter> encode, CancellationToken ct)
+    {
+        var tag = op.ToString();
+        var request = Header(tag, 1);
+        request.UInt((uint)op);
+        encode(request);
+        var reply = await CallAsync(rpc, request, tag, [op], op == NfsV4Op.ExchangeId ? 8192u : 1024u, ct);
+        if (reply.Status != 0)
+            throw new NfsException($"NFSv4.1 {op} failed with status {reply.Status}.", reply.Status);
+        return reply.Results[0].Data!;
+    }
+
+    private static XdrWriter Header(string tag, int count)
+    {
+        var request = new XdrWriter();
+        request.Str(tag);
+        request.UInt(1);
+        request.UInt((uint)count);
+        return request;
+    }
+
+    private static async Task<NfsV4CompoundResponse> CallAsync(IRpcCallClient rpc, XdrWriter request,
+        string tag, NfsV4Op[] operations, uint maxReplySize, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var reader = await rpc.CallAsync(NfsRpcConstants.ProgNfs, 4, 1, request.ToArray(), ct);
+        if (reader.Remaining > maxReplySize)
+            throw new NfsException("NFSv4.1 reply exceeds the channel limit.");
+        return NfsV4CompoundResponse.Decode(reader, tag, operations);
+    }
+
+    private static void End(XdrReader reader)
+    {
+        if (reader.Remaining != 0)
+            throw new NfsException("Unexpected trailing NFSv4.1 operation data.");
+    }
+}
