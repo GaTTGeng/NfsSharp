@@ -32,6 +32,21 @@ public sealed class NfsV42CopyTests
         Assert.Equal(0, result.Results[1].Data!.Remaining);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public void PartialCopyMayBeTreatedAsPrefixOnlyWhenConsecutive(bool consecutive, bool identifiesPrefix)
+    {
+        var result = new NfsV42CopyResult(null, 1, NfsWriteStableHow.Unstable, new byte[8],
+            new(consecutive, true));
+        var range = new NfsV42CopyRange(new NfsV4StateId(new byte[16]),
+            new NfsV4StateId(new byte[16]), 8, 12, 3);
+        if (identifiesPrefix)
+            result.ValidateSynchronousPrefix(range);
+        else
+            Assert.Throws<NfsException>(() => result.ValidateSynchronousPrefix(range));
+    }
+
     [Fact]
     public void CopyRequirementErrorPreservesStructuredResult()
     {

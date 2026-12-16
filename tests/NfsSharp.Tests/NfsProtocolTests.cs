@@ -2691,7 +2691,7 @@ public class NfsModelsTests
         Assert.Equal(3UL, reader.ULong());
         Assert.Equal(5UL, reader.ULong());
         Assert.Equal(7UL, reader.ULong());
-        Assert.False(reader.Bool());
+        Assert.True(reader.Bool());
         Assert.True(reader.Bool());
         Assert.Equal(0u, reader.UInt());
         Assert.Equal(0, reader.Remaining);
