@@ -178,7 +178,7 @@ public sealed class NfsV42PrivateBackchannelTests
         writer.UInt(0); // CALL
         writer.UInt(2); // RPC protocol
         writer.UInt(Program);
-        writer.UInt(4);
+        writer.UInt(1); // RFC 7863 NFS_CB program version
         writer.UInt(procedure);
         writer.UInt(1); // AUTH_SYS
         writer.Opaque(RpcAuthSys.Encode(12, "fixture-peer", User, Group, []));
