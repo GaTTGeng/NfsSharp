@@ -24,7 +24,9 @@ internal abstract record NfsV42CallbackCompound(
     private const int MaxReferringLists = 128;
     private const int MaxReferringCalls = 4096;
 
-    internal static NfsV42CallbackCompound Decode(XdrReader reader)
+    internal static NfsV42CallbackCompound Decode(XdrReader reader) => Decode(reader, permitUnsupported: false);
+
+    internal static NfsV42CallbackCompound Decode(XdrReader reader, bool permitUnsupported)
     {
         var tag = reader.Opaque(MaxTag);
         if (reader.UInt() != 2)
@@ -44,11 +46,12 @@ internal abstract record NfsV42CallbackCompound(
             {
                 CbRecallSlot => new NfsV42SlotCallback(tag, callbackIdent, sequence, reader.UInt()),
                 CbOffload => NfsV42OffloadCallback.DecodeOperation(reader, tag, callbackIdent, sequence),
+                var op when permitUnsupported => new NfsV42UnsupportedCallback(tag, callbackIdent, sequence, op),
                 _ => throw new NfsException("Unsupported callback operation after CB_SEQUENCE.")
             };
         }
 
-        if (reader.Remaining != 0)
+        if (callback is not NfsV42UnsupportedCallback && reader.Remaining != 0)
             throw new NfsException("Unexpected trailing bytes in CB_COMPOUND.");
         return callback;
     }
@@ -124,4 +127,21 @@ internal sealed record NfsV42SlotCallback(
         uint highestSlotId, uint targetHighestSlotId) =>
         EncodeCompoundReply(sequenceStatus, highestSlotId, targetHighestSlotId,
             RecallTargetHighestSlotId.HasValue ? CbRecallSlot : null, recallStatus);
+}
+
+
+internal sealed record NfsV42UnsupportedCallback(
+    ReadOnlyMemory<byte> Tag, uint CallbackIdent, NfsV42CallbackSequence Sequence, uint Operation)
+    : NfsV42CallbackCompound(Tag, CallbackIdent, Sequence)
+{
+    private const uint CbIllegal = 10044;
+
+    internal byte[] EncodeReply(uint sequenceStatus, uint highestSlotId, uint targetHighestSlotId)
+    {
+        // Defined optional operations can be reported as unsupported. An unknown
+        // operation aborts the remaining compound without interpreting its arguments.
+        var definedOptional = Operation is >= 3 and <= 14 && Operation is not (CbRecallSlot or 11);
+        return EncodeCompoundReply(sequenceStatus, highestSlotId, targetHighestSlotId,
+            definedOptional ? Operation : CbIllegal, definedOptional ? NfsV4Status.NotSupp : CbIllegal);
+    }
 }

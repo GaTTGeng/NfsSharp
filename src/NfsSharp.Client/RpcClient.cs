@@ -269,13 +269,19 @@ internal sealed class RpcClient : IRpcCallClient, IAsyncDisposable
             dataGssProcedure: null)).Reply;
     }
 
+    internal void EnsureDedicatedConnectionForBackchannel()
+    {
+        EnsureCallbackAuthSys();
+        if (_activePort != 0 || _options.MaxRetries != 0 ||
+            _options.MaxOutstandingRpcCallsPerConnection != 1 || !RequireActiveConnection().IsHealthy)
+            throw new NfsException("NFS callbacks require one healthy dedicated stream without RPC retries or reconnect.");
+    }
+
     /// <summary>Attach an AUTH_SYS callback handler to the current connection only, without reconnecting.</summary>
     internal void EnableCallbackHandler(Func<ReadOnlyMemory<byte>, byte[]> handler,
         int maxCallRecordBytes, int maxReplyRecordBytes)
     {
-        if (_options.GssMechanism is not null || _options.GssMechanismFactory is not null ||
-            _options.RequiresLinuxGssMechanism || _gssSession.RequiresGss)
-            throw new NfsException("An RPC callback handler is available only for AUTH_SYS.");
+        EnsureCallbackAuthSys();
 
         var connection = Volatile.Read(ref _activeConnection);
         if (Volatile.Read(ref _stopping) != 0 || connection is null)
@@ -287,6 +293,13 @@ internal sealed class RpcClient : IRpcCallClient, IAsyncDisposable
         if (!ReferenceEquals(connection, Volatile.Read(ref _activeConnection)) || !connection.IsHealthy ||
             Volatile.Read(ref _stopping) != 0)
             throw new NfsException("The RPC connection changed while enabling callbacks.");
+    }
+
+    private void EnsureCallbackAuthSys()
+    {
+        if (_options.GssMechanism is not null || _options.GssMechanismFactory is not null ||
+            _options.RequiresLinuxGssMechanism || _gssSession.RequiresGss)
+            throw new NfsException("An RPC callback handler is available only for AUTH_SYS.");
     }
 
     internal async ValueTask DisposeActiveConnectionForTestingAsync() =>
