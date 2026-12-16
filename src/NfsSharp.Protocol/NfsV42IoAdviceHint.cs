@@ -1,7 +1,7 @@
 namespace NfsSharp.Protocol;
 
 /// <summary>Bit numbers for RFC 7862 IO_ADVISE; the server may ignore or replace them.</summary>
-public enum NfsV42IoAdviceHint : uint
+internal enum NfsV42IoAdviceHint : uint
 {
     Normal = 0,
     Sequential = 1,
