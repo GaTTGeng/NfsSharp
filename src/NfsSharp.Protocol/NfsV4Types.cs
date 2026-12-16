@@ -548,6 +548,12 @@ public sealed class NfsV4CompoundResponse
                     CaptureBool(writer, reader);
                     CaptureULong(writer, reader);
                     break;
+                case NfsV4Op.ReadPlus when requestKnown:
+                    NfsV42ReadPlusResult.Decode(reader, writer);
+                    break;
+                case NfsV4Op.IoAdvise when requestKnown:
+                    CaptureBitmap(writer, reader);
+                    break;
                 default:
                     // The standalone decoder can preserve opaque data only for the last result.
                     if (!isLast)

@@ -121,4 +121,72 @@ public sealed class NfsV42IntegrationTests
             }
         }
     }
+
+    [NfsV42IntegrationFact]
+    public async Task ReportsReadPlusAndIoAdviceResultsOnTheNamedBackend()
+    {
+        const int block = 4096;
+        var data = Enumerable.Repeat((byte)0x61, block).ToArray();
+        var tail = Enumerable.Repeat((byte)0x62, block).ToArray();
+        var expected = data.Concat(new byte[block]).Concat(tail).ToArray();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var ct = timeout.Token;
+        await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
+        {
+            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+        }, ct);
+        var directory = $"read-formats-{Guid.NewGuid():N}";
+        var parent = $"/writable/{directory}";
+        var file = $"{parent}/sample.bin";
+        var created = false;
+        var passed = false;
+        await client.CreateAsync("/writable", directory, NfsV4FType.Dir, NfsSetAttributes.DirectoryDefault, ct);
+        try
+        {
+            await client.CreateAsync(parent, "sample.bin", NfsV4FType.Reg, NfsSetAttributes.FileDefault, ct);
+            created = true;
+            Assert.Equal(block, await client.OpenWriteCloseAsync(file, 0, data, NfsWriteStableHow.FileSync, ct));
+            Assert.Equal(block, await client.OpenWriteCloseAsync(file, 2 * block, tail, NfsWriteStableHow.FileSync, ct));
+            NfsV42IoAdviceHint[] hints = [NfsV42IoAdviceHint.Sequential, NfsV42IoAdviceHint.Read];
+            switch (Environment.GetEnvironmentVariable("NFSSHARP_NFSV42_BACKEND"))
+            {
+                case "linux-kernel":
+                    var contents = await client.ReadPlusAsync(file, 0, (uint)expected.Length, ct);
+                    var decoded = new byte[expected.Length];
+                    foreach (var extent in contents.Extents.OfType<NfsV42ReadData>())
+                        extent.Bytes.AsSpan().CopyTo(decoded.AsSpan(checked((int)extent.Offset)));
+                    Assert.Equal(expected, decoded);
+                    Assert.True(contents.EndOfFile);
+                    Assert.True((await client.ReadPlusAsync(file, (ulong)expected.Length, block, ct)).EndOfFile);
+                    var advice = await Assert.ThrowsAsync<NfsException>(() =>
+                        client.ReadWithAdviceAsync(file, 0, block, hints, ct));
+                    Assert.Equal(NfsV4Status.NotSupp, advice.Status);
+                    break;
+                case "ganesha-vfs":
+                    var unsupported = await Assert.ThrowsAsync<NfsException>(() =>
+                        client.ReadPlusAsync(file, 0, (uint)expected.Length, ct));
+                    Assert.Equal(NfsV4Status.NotSupp, unsupported.Status);
+                    var read = await client.ReadWithAdviceAsync(file, 0, (uint)expected.Length, hints, ct);
+                    Assert.Equal(expected, read.Data);
+                    Assert.All(read.AcceptedHints.Masks, word => Assert.Equal(0u, word));
+                    break;
+                default:
+                    throw new InvalidOperationException("The NFSv4.2 fixture must name its backend.");
+            }
+            Assert.Equal(expected, await client.ReadAsync(file, 0, (uint)expected.Length, ct));
+            passed = true;
+        }
+        finally
+        {
+            try
+            {
+                if (created) await client.RemoveAsync(parent, "sample.bin", ct);
+                await client.RemoveAsync("/writable", directory, ct);
+            }
+            catch when (!passed)
+            {
+                // Preserve the primary test failure; the fixture is disposable.
+            }
+        }
+    }
 }

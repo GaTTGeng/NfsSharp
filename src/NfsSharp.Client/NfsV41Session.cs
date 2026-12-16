@@ -161,7 +161,8 @@ internal sealed class NfsV41Session
             NfsV4Op.ReclaimComplete or NfsV4Op.Read or NfsV4Op.Create or NfsV4Op.Open or
             NfsV4Op.Write or NfsV4Op.Commit or NfsV4Op.Close or NfsV4Op.Remove or
             NfsV4Op.SaveFh or NfsV4Op.Rename ||
-        (_minorVersion == 2 && op is (NfsV4Op.Allocate or NfsV4Op.Deallocate or NfsV4Op.Seek));
+        (_minorVersion == 2 && op is (NfsV4Op.Allocate or NfsV4Op.Deallocate or NfsV4Op.Seek or
+            NfsV4Op.ReadPlus or NfsV4Op.IoAdvise));
 
     private static bool NeedsCachedReply(NfsV4Op op) =>
         op is NfsV4Op.ReclaimComplete or NfsV4Op.Create or NfsV4Op.Open or NfsV4Op.Write or

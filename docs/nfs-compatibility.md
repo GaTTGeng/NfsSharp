@@ -45,7 +45,7 @@ An implemented method without real-server verification remains partial or experi
 | [Direct NFSv4.0 helper profile](#supported-nfsv40-profile) | **Supported** | M5 |
 | Raw NFSv4.0 COMPOUND | **Experimental** | M5 |
 | [Direct NFSv4.1 helper profile](#supported-nfsv41-profile) | **Supported** | M5 |
-| NFSv4.2 SEEK, ALLOCATE, and DEALLOCATE | **Experimental**; explicit opt-in | M5 |
+| NFSv4.2 SEEK, ALLOCATE, DEALLOCATE, READ_PLUS, and IO_ADVISE | **Experimental**; explicit opt-in and backend-specific operation availability | M5 |
 | NFSv4.2 COPY, CLONE, and other advanced operations | **Gated** or not yet exposed | M5 |
 | Multi-server interoperability matrix | **Partial** | M2/M7 |
 | IPv6 and additional transport support | **Research** | M7 |
@@ -79,7 +79,7 @@ The high-level `NfsClient` remains NFSv3-only. The following evidence covers spe
 | --- | --- | --- |
 | [4.0](#supported-nfsv40-profile) | **Supported** for the listed helpers within the TCP/AUTH_SYS profile. Raw COMPOUND remains **Experimental**. | [Scripted peer](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs), [real Ubuntu kernel and Ganesha MEM jobs](../tests/integration/README.md#experimental-nfsv40-fixture), and [kernel service restart](../tests/NfsSharp.Tests/NfsV40KernelRestartTests.cs). [Operation baseline #111](https://github.com/GaTTGeng/NfsSharp/issues/111), [support evidence #114](https://github.com/GaTTGeng/NfsSharp/issues/114). |
 | [4.1](#supported-nfsv41-profile) | **Supported** for the listed helpers within the TCP/AUTH_SYS profile. Raw COMPOUND and advanced features remain **Gated**. | [Filesystem, session and recovery evidence](#nfsv41-session-operations). [Session setup #92](https://github.com/GaTTGeng/NfsSharp/issues/92), [recovery #112](https://github.com/GaTTGeng/NfsSharp/issues/112). |
-| [4.2](#nfsv42-advanced-operations) | Limited **experimental** direct profile. COPY and CLONE are **Gated**; no other advanced features are enabled by the opt-in. | Separate Linux kernel and Ganesha VFS session and sparse-range tests. [Per-operation validation #113](https://github.com/GaTTGeng/NfsSharp/issues/113). |
+| [4.2](#nfsv42-advanced-operations) | Limited **experimental** direct profile. COPY and CLONE are **Gated**. | Separate Linux kernel and Ganesha VFS session, sparse-range and read-format tests. [Per-operation validation #113](https://github.com/GaTTGeng/NfsSharp/issues/113). |
 
 **Implemented** means code exists, not that it can be called or is supported. Internal results do not remove a public gate. The NFSv3 Kerberos tests do not apply to any minor version of NFSv4.
 
@@ -219,10 +219,12 @@ The [range integration tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs)
 | SEEK | `SeekAsync`, `SeekExtentAsync` | Experimental: read-open state, data and hole offsets, NXIO beyond EOF. | Additional filesystems, storage types and server versions. |
 | ALLOCATE | `AllocateAsync` | Experimental: write-open state, file growth and zero readback on the tested fixtures. | Storage exhaustion and durable reservation guarantees across failures. |
 | DEALLOCATE | `DeallocateAsync` | Experimental: write-open state, retained size, zeroed hole and unchanged adjacent data. | Additional filesystems, server versions and failure boundaries. |
+| READ_PLUS | `ReadPlusAsync` | Experimental: Linux returns the written data and zeros for the sparse range; Ganesha VFS returns NOTSUPP. Literal XDR fixtures exercise both data and whole-hole extents. | Live-server evidence for a response with actual HOLE segments. |
+| IO_ADVISE | `ReadWithAdviceAsync` | Experimental: READ occurs on the same open state after the server accepts the advisory request. Ganesha VFS returned no accepted bits, while Linux returned NOTSUPP. | No verified backend that acts on a specific advice hint; no performance assurance. |
 | COPY | `CopyAsync` | Gate and argument order | State IDs, short or failed copies, destination contents and cross-server limits. |
 | CLONE | `CloneAsync` | Gate, opcode and argument layout | State IDs, alignment, file contents and cross-filesystem limits. |
 
-Other v4.2 opcode names have no dedicated client helpers. A local rejection does not establish how a server would report an unsupported operation.
+Other v4.2 opcode names have no dedicated client helpers. A local rejection does not establish how a server would report an unsupported operation. READ_PLUS can return less data than requested or a whole hole extending outside the requested interval; callers should intersect the extents with their requested range. An IO_ADVISE result reports the hints returned by the peer, not a promise to implement them.
 
 #### RFC 7862/7863 baseline feature inventory
 
