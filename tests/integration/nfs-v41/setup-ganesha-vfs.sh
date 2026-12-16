@@ -47,6 +47,11 @@ apt_ubuntu update
 apt_ubuntu install --yes --no-install-recommends nfs-ganesha nfs-ganesha-vfs rpcbind
 
 install -d -m 0755 -- "$root/export"
+if [[ "$profile" == v42 ]]; then
+    printf '%s\n' 'read-only access fixture' > "$root/export/readonly-access.txt"
+    chmod 0444 -- "$root/export/readonly-access.txt"
+    ln -s -- '../absent/literal.txt' "$root/export/literal-target"
+fi
 install -d -m 0755 -o 2001 -g 2001 -- "$root/writable"
 install -d -m 0700 -- "$state/recovery"
 systemd-run --unit "$unit" --property RuntimeMaxSec=720s \

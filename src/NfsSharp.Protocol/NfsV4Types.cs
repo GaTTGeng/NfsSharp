@@ -560,6 +560,9 @@ public sealed class NfsV4CompoundResponse
                     break;
                 case NfsV4Op.OffloadCancel:
                     break;
+                case NfsV4Op.ReadLink:
+                    CaptureOpaque(writer, reader);
+                    break;
                 case NfsV4Op.Seek:
                     CaptureBool(writer, reader);
                     CaptureULong(writer, reader);

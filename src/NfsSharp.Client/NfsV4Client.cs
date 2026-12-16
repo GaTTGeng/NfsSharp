@@ -739,6 +739,51 @@ public sealed class NfsV4Client : IAsyncDisposable
         }, ct);
     }
 
+    /// <summary>Query which requested classic ACCESS bits the server supports and grants.</summary>
+    /// <remarks>Experimental NFSv4.2 only. This query does not replace authorization of the actual operation.</remarks>
+    public async Task<(NfsAccessMode Supported, NfsAccessMode Granted)> AccessAsync(
+        string path, NfsAccessMode requested, CancellationToken ct = default)
+    {
+        RequireV42("ACCESS");
+        const NfsAccessMode classic = NfsAccessMode.Read | NfsAccessMode.Lookup | NfsAccessMode.Modify |
+            NfsAccessMode.Extend | NfsAccessMode.Delete | NfsAccessMode.Execute;
+        if ((requested & ~classic) != 0)
+            throw new ArgumentOutOfRangeException(nameof(requested));
+        var result = await QueryPathAsync(path, "access", MakeOp(NfsV4Op.Access, w => w.UInt((uint)requested)), ct);
+        return DecodeAccessResult(result, requested);
+    }
+
+    internal static (NfsAccessMode Supported, NfsAccessMode Granted) DecodeAccessResult(
+        XdrReader result, NfsAccessMode requested)
+    {
+        var supported = (NfsAccessMode)result.UInt();
+        var granted = (NfsAccessMode)result.UInt();
+        if ((supported & ~requested) != 0 || (granted & ~supported) != 0)
+            throw new NfsException("ACCESS returned inconsistent permission masks.");
+        return (supported, granted);
+    }
+
+    /// <summary>Read the unmodified target bytes of a symbolic link without following it.</summary>
+    /// <remarks>Experimental NFSv4.2 only. Returned bytes are never normalized or used as a lookup path.</remarks>
+    public async Task<byte[]> ReadLinkAsync(string path, CancellationToken ct = default)
+    {
+        RequireV42("READLINK");
+        var result = await QueryPathAsync(path, "readlink", MakeOp(NfsV4Op.ReadLink), ct);
+        return result.Opaque();
+    }
+
+    private async Task<XdrReader> QueryPathAsync(
+        string path, string tag, NfsV4Operation query, CancellationToken ct)
+    {
+        var operations = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
+        foreach (var part in SplitPath(path))
+            operations.Add(MakeLookupOp(part));
+        operations.Add(query);
+        var response = await HelperCompoundAsync(new NfsV4CompoundRequest { Tag = tag, Operations = operations }, ct);
+        EnsureCompoundOk(response, tag.ToUpperInvariant());
+        return response.Results[^1].Data!;
+    }
+
     private void RequireV42(string operation)
     {
         if (_minorVersion != 2)

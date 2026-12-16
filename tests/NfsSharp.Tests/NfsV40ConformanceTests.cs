@@ -280,6 +280,8 @@ public sealed class NfsV40ConformanceTests
         await Assert.ThrowsAsync<NfsException>(() => client.DeallocateAsync("/file", 0, 1, ct));
         await Assert.ThrowsAsync<NfsException>(() => client.CopyAsync("/file", 0, "/other", 0, 1, ct));
         await Assert.ThrowsAsync<NfsException>(() => client.CloneAsync("/file", "/other", ct));
+        await Assert.ThrowsAsync<NfsException>(() => client.AccessAsync("/file", NfsAccessMode.Read, ct));
+        await Assert.ThrowsAsync<NfsException>(() => client.ReadLinkAsync("/file", ct));
         Assert.Empty(await client.ReadDirAsync("/export", ct));
     }, ResolveExportDirectory(), DirectoryPage());
 
