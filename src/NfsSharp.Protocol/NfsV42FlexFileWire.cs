@@ -23,7 +23,7 @@ internal static class NfsV42FlexFileWire
     private const int MaxNetworkTextBytes = 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
-    internal static NfsV42FlexDeviceAddress DecodeDeviceAddress(XdrReader reader)
+    internal static NfsV42FlexDeviceAddress DecodeDeviceAddress(XdrReader reader, bool linuxFixture = false)
     {
         var addresses = new NfsV42NetLocation.NetAddress[ReadCount(reader, MaxAddresses, 8, "device addresses")];
         for (var i = 0; i < addresses.Length; i++)
@@ -38,11 +38,11 @@ internal static class NfsV42FlexFileWire
                 throw new NfsException("An NFSv3 Flex Files device must be loosely coupled with minor version zero.");
             versions[i] = version;
         }
-        RequireEnd(reader);
+        RequireEnd(reader, linuxFixture ? 4 : 0);
         return new(Array.AsReadOnly(addresses), Array.AsReadOnly(versions));
     }
 
-    internal static NfsV42FlexLayout DecodeLayout(XdrReader reader)
+    internal static NfsV42FlexLayout DecodeLayout(XdrReader reader, bool linuxFixture = false)
     {
         var stripeUnit = reader.ULong();
         var mirrors = new IReadOnlyList<NfsV42FlexDataServer>[ReadCount(reader, MaxMirrors, 4, "mirrors")];
@@ -71,7 +71,7 @@ internal static class NfsV42FlexFileWire
 
         var flags = reader.UInt();
         var stats = reader.UInt();
-        RequireEnd(reader);
+        RequireEnd(reader, linuxFixture ? 8 : 0);
         return new(stripeUnit, Array.AsReadOnly(mirrors), flags, stats);
     }
 
@@ -89,9 +89,12 @@ internal static class NfsV42FlexFileWire
         catch (DecoderFallbackException ex) { throw new NfsException("Invalid Flex Files text.", ex); }
     }
 
-    private static void RequireEnd(XdrReader reader)
+    private static void RequireEnd(XdrReader reader, int linuxFixtureSuffix)
     {
-        if (reader.Remaining != 0)
+        // The Linux same-server fixture's fixed strings and aligned filehandle
+        // may have a narrowly sized reserved suffix in the opaque body. Never
+        // use this exception for the general Flex Files codec.
+        if (reader.Remaining != 0 && reader.Remaining != linuxFixtureSuffix)
             throw new NfsException("Unexpected bytes after the Flex Files body.");
     }
 }

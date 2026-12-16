@@ -13,11 +13,21 @@ rpcinfo -n 2049 -t 127.0.0.1 100003 4
 [[ "$(cat /proc/fs/nfsd/v4_end_grace)" == Y ]]
 versions=" $(cat /proc/fs/nfsd/versions) "
 printf 'Linux kernel NFS versions:%s\n' "$versions"
-[[ "$versions" == *" +4 "* && "$versions" != *" +2 "* && "$versions" != *" +3 "* ]]
-case "${1:-v40}" in
+[[ "$versions" == *" +4 "* && "$versions" != *" +2 "* ]]
+readonly profile="${1:-v40}"
+if [[ "$profile" == v42-flex-read ]]; then
+    [[ "$versions" == *" +3 "* ]]
+else
+    [[ "$versions" != *" +3 "* ]]
+fi
+case "$profile" in
     v40) [[ "$versions" != *" -4.0 "* && "$versions" != *" +4.1 "* && "$versions" != *" +4.2 "* ]] ;;
     v41-metadata) [[ "$versions" == *" -4.0 "* && "$versions" == *" +4.1 "* && "$versions" != *" +4.2 "* ]] ;;
     v42-session|v42-reflink) [[ "$versions" == *" -4.0 "* && "$versions" != *" +4.1 "* && "$versions" == *" +4.2 "* ]] ;;
+    v42-flex-read)
+        [[ "$versions" == *" -4.0 "* && "$versions" != *" +4.1 "* && "$versions" == *" +4.2 "* ]]
+        rpcinfo -n 2049 -t 127.0.0.1 100003 3
+        ;;
     *)
         echo "Unknown kernel NFS fixture: $1" >&2
         exit 1

@@ -29,7 +29,8 @@ internal sealed partial class NfsV41Session
 
     internal bool ObservedCallbackNull => _backchannel?.ObservedNull == true;
     internal bool ReportedCallbackPathDown => Volatile.Read(ref _callbackPathDown) != 0;
-    internal bool IsRetired => _slot.IsRetired || Volatile.Read(ref _offloadRetired) != 0;
+    internal bool IsRetired => _slot.IsRetired || Volatile.Read(ref _offloadRetired) != 0 ||
+        Volatile.Read(ref _pnfsFixtureRetired) != 0;
     internal ulong ClientId => _client;
     internal int MaxWritePayload => (int)_fore.MaxRequestSize - 1024;
     internal int MaxResultPayload => (int)_fore.MaxResponseSize - AuthSysEnvelopeAllowance;
@@ -57,7 +58,7 @@ internal sealed partial class NfsV41Session
 
     /// <summary>
     /// Internal MDS identity and same-stream backchannel negotiation only.
-    /// Layout and data operations stay gated while pNFS recall routing is unavailable.
+    /// General layout and data operations stay gated; only the dedicated loopback test can request a read layout.
     /// </summary>
     internal static Task<NfsV41Session> OpenPnfsMetadataOnlyAsync(RpcClient rpc, uint callbackUser,
         uint callbackGroup, CancellationToken ct) =>
@@ -133,9 +134,14 @@ internal sealed partial class NfsV41Session
         params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations) =>
         CompoundCoreAsync(tag, ct, null, null, null, operations);
 
-    private async Task<NfsV4CompoundResponse> CompoundCoreAsync(string tag, CancellationToken ct,
+    private Task<NfsV4CompoundResponse> CompoundCoreAsync(string tag, CancellationToken ct,
         Action<NfsV41SingleSlot.Request>? beforeDispatch, Action<NfsV4CompoundResponse>? afterReply,
-        Action? checkWhileOwningSlot, params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations)
+        Action? checkWhileOwningSlot, params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations) =>
+        CompoundProfileAsync(tag, ct, beforeDispatch, afterReply, checkWhileOwningSlot, false, operations);
+
+    private async Task<NfsV4CompoundResponse> CompoundProfileAsync(string tag, CancellationToken ct,
+        Action<NfsV41SingleSlot.Request>? beforeDispatch, Action<NfsV4CompoundResponse>? afterReply,
+        Action? checkWhileOwningSlot, bool pnfsReadFixture, params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations)
     {
         ct.ThrowIfCancellationRequested();
         tag = PrepareTag(tag, _minorVersion);
@@ -149,7 +155,8 @@ internal sealed partial class NfsV41Session
         for (var i = 0; i < operations.Length; i++)
         {
             var (op, encode) = operations[i];
-            if (!IsSupportedOperation(op) &&
+            if (!IsSupportedOperation(op) && !(pnfsReadFixture && _pnfsMetadataOnly &&
+                op is (NfsV4Op.Open or NfsV4Op.Close or NfsV4Op.LayoutGet or NfsV4Op.Getdeviceinfo or NfsV4Op.LayoutReturn)) &&
                 !(_minorVersion == 2 && _backchannel is not null && checkWhileOwningSlot is not null &&
                   op is (NfsV4Op.OffloadStatus or NfsV4Op.OffloadCancel)))
                 throw new NfsException($"NFSv4.{_minorVersion} operation {op} is not available in this session.");
@@ -168,7 +175,7 @@ internal sealed partial class NfsV41Session
         await _lifetime.WaitAsync(ct);
         try
         {
-            if (_closed || Volatile.Read(ref _offloadRetired) != 0)
+            if (_closed || Volatile.Read(ref _offloadRetired) != 0 || Volatile.Read(ref _pnfsFixtureRetired) != 0)
                 throw new NfsException($"NFSv4.{_minorVersion} session is closed.");
             ct.ThrowIfCancellationRequested();
             if (checkWhileOwningSlot is not null && _slot.IsRetired)
@@ -253,7 +260,7 @@ internal sealed partial class NfsV41Session
         op is NfsV4Op.ReclaimComplete or NfsV4Op.Create or NfsV4Op.Open or NfsV4Op.Write or
             NfsV4Op.Commit or NfsV4Op.Close or NfsV4Op.Remove or NfsV4Op.Rename or NfsV4Op.Allocate or
             NfsV4Op.Deallocate or NfsV4Op.Copy or NfsV4Op.Clone or
-            NfsV4Op.Lock or NfsV4Op.Locku or NfsV4Op.FreeStateId or NfsV4Op.SetAttr or NfsV4Op.OffloadCancel or NfsV4Op.WriteSame;
+            NfsV4Op.Lock or NfsV4Op.Locku or NfsV4Op.FreeStateId or NfsV4Op.SetAttr or NfsV4Op.OffloadCancel or NfsV4Op.WriteSame or NfsV4Op.LayoutGet or NfsV4Op.LayoutReturn;
 
     // RFC 8881 §18.35. Use an independent owner and verifier, not a persistent
     // machine identity. Never adopt or tear down a previously confirmed owner.

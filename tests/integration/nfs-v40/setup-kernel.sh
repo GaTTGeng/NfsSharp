@@ -2,6 +2,8 @@
 set -euo pipefail
 
 readonly profile=${1:-v40}
+vers3=n
+pnfs_option=
 case "$profile" in
     v40)
         fixture=v40
@@ -29,6 +31,17 @@ case "$profile" in
         v41=n
         v42=y
         minor=2
+        ;;
+    v42-flex-read)
+        fixture=v42-flex-read
+        mode=ro
+        squash=root_squash
+        v40=n
+        v41=n
+        v42=y
+        minor=2
+        vers3=y
+        pnfs_option=,pnfs
         ;;
     *)
         echo "Unknown kernel NFS fixture: $profile" >&2
@@ -59,6 +72,20 @@ done
 if systemctl is-active --quiet nfs-server.service || [[ -n "$(ss -Hltn 'sport = :2049')" ]]; then
     echo "Refusing to start the fixture over an existing NFS server." >&2
     exit 1
+fi
+
+if [[ "$profile" == v42-flex-read ]]; then
+    # Verify the running kernel before starting this read-only Flex Files fixture.
+    release="$(uname -r)"
+    config_flag='^CONFIG_NFSD_FLEXFILELAYOUT=[ym]$'
+    if [[ -r "/boot/config-$release" ]]; then
+        grep -Eq "$config_flag" "/boot/config-$release"
+    elif [[ -r /proc/config.gz ]] && command -v zgrep >/dev/null; then
+        zgrep -Eq "$config_flag" /proc/config.gz
+    else
+        echo "Cannot verify the running kernel's Flex Files layout configuration." >&2
+        exit 1
+    fi
 fi
 
 if [[ ! -f "$ubuntu_sources" ]]; then
@@ -109,8 +136,18 @@ if [[ "$profile" == v42-session || "$profile" == v42-reflink ]]; then
     chmod 0444 -- "$export_root/export/readonly-access.txt"
     ln -s -- '../absent/literal.txt' "$export_root/export/literal-target"
 fi
-printf '%s\n' "$export_root 127.0.0.1($mode,sync,fsid=0,sec=sys,insecure,no_subtree_check,$squash)" > "$export_config"
-if [[ "$profile" != v40 ]]; then
+if [[ "$profile" == v42-flex-read ]]; then
+    # Linux nominates the inode UID plus one for the read-only DS mapping.
+    # These are fixture identities only: MDS 2001:2001 and DS 2002:2001.
+    readonly seed="$export_root/export/flex-read.seed"
+    printf 'NfsSharp Flex Files read-only seed v1\n\000\001\177\200\377\n' > "$seed"
+    chown 2001:2001 -- "$seed"
+    chmod 0440 -- "$seed"
+    [[ -f "$seed" && ! -L "$seed" && "$(stat -c '%u:%g:%a:%h' -- "$seed")" == 2001:2001:440:1 ]]
+    sha256sum -- "$seed"
+fi
+printf '%s\n' "$export_root 127.0.0.1($mode,sync,fsid=0,sec=sys,insecure,no_subtree_check,$squash$pnfs_option)" > "$export_config"
+if [[ "$profile" != v40 && "$profile" != v42-flex-read ]]; then
     # The nfsd pseudo-root and its directories share one filesystem. Keep the
     # metadata directory root-owned, and allow writes only in the fixture user's directory.
     install -d -m 0755 -o 2001 -g 2001 -- "$export_root/writable"
@@ -122,7 +159,7 @@ port = 2049
 tcp = y
 udp = n
 vers2 = n
-vers3 = n
+vers3 = $vers3
 vers4 = y
 vers4.0 = $v40
 vers4.1 = $v41
