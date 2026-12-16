@@ -27,6 +27,8 @@ Both jobs require the shared public-client scenarios in a fresh TRX, including n
 
 The existing image pins Ganesha 4.3. The override selects minor version 0, AUTH_SYS and numeric owners. This is an operation check, not a grace-period, delegation or recovery test. The ordinary suite runs the scripted wire peer without Docker.
 
+The GitHub-hosted kernel job also runs an isolated service-restart scenario after the shared operation checks. It writes and commits a file, restarts only that disposable fixture, and waits for the new grace period to end. The old client must fail; a fresh client must read the same file ID and bytes. The additional TRX and summary live under the kernel artifact's `restart/` directory. This is a daemon restart on the same filesystem, not an operating-system reboot, lease reclaim or transparent replay test.
+
 The second scenario uses a 1,024-byte READDIR limit and enough names to require continuation. It then moves a file into a child directory and checks both listings, the file ID and the bytes read back. To inspect the operation results on the disposable server, append `LOG { COMPONENTS { NFS_V4 = FULL_DEBUG; NFSPROTO = DEBUG; } }` to a **temporary copy** of the fixture configuration before startup and mount that copy instead. Check the server log for successful `OP_OPEN_CONFIRM` and the `{PUTFH, READDIR}` continuation as well as the initial READDIR. Keep detailed logs private; they may include filehandles.
 
 ## Internal NFSv4.1 metadata fixture

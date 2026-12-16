@@ -11,6 +11,8 @@ expected = {
 suite = sys.argv[2] if len(sys.argv) > 2 else "integration"
 if suite == "kernel-integration":
     expected.add("NfsSharp.Tests.NfsV40KernelPermissionTests.NonRootCannotCreateInAnOwnerWritableDirectory")
+elif suite == "kernel-restart":
+    expected = {"NfsSharp.Tests.NfsV40KernelRestartTests.FreshClientReadsCommittedDataAfterTheServerRestarts"}
 elif suite != "integration":
     sys.exit(f"Unknown NFSv4.0 suite: {suite}")
 root = ElementTree.parse(sys.argv[1]).getroot()

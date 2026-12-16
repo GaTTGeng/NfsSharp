@@ -114,7 +114,9 @@ The [integration scenarios](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs) e
 - `ContinuesByHandleAndMovesBetweenDirectories` forces READDIR continuation, then checks file identity and bytes across a directory move.
 - `NonRootAuthSysHonorsReadAndWritePermissions` verifies that UID/GID 65534 can list and read the permitted file, cannot read the owner-only file, and cannot overwrite the public file.
 
-Current .NET 10 CI runs these scenarios against two fixture implementations: NFS-Ganesha 4.3 MEM and Ubuntu 24.04 Linux kernel NFS, each over loopback TCP 2049 using AUTH_SYS and a writable disposable `/export`. See the [fixture and artifacts](../tests/integration/README.md#experimental-nfsv40-fixture) for results and the exact package/kernel version. The permission case does not establish root-squash or read-only export behavior; these runs do not establish reclaim or restart recovery.
+Current .NET 10 CI runs these scenarios against two fixture implementations: NFS-Ganesha 4.3 MEM and Ubuntu 24.04 Linux kernel NFS, each over loopback TCP 2049 using AUTH_SYS and a writable disposable `/export`. See the [fixture and artifacts](../tests/integration/README.md#experimental-nfsv40-fixture) for results and the exact package/kernel version. The permission case does not establish root-squash or read-only export behavior.
+
+The Linux kernel job separately checks a service restart on the same filesystem. A client whose original connection was lost must fail and retire that connection; a new client can read back the committed bytes and verify the same file ID. This is manual reconnection, not proof of reboot recovery, lease reclaim, callback recovery, or replay.
 
 Only the Linux kernel job uses its local filesystem to verify denial of creating a file in an owner-only-writable directory. The Ganesha MEM fixture is for protocol testing and is not an authorization baseline for creation or a production export recommendation.
 

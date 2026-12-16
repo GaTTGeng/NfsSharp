@@ -34,6 +34,7 @@ apt_ubuntu() {
 
 # Install the fixture configuration before package installation can start nfsd.
 install -d -m 0755 -- "$export_root/export" /etc/exports.d /etc/nfs.conf.d
+printf '%s\n' 'NfsSharp disposable Linux kernel NFSv4.0 fixture' > "$export_root/.nfssharp-fixture"
 printf '%s\n' "$export_root 127.0.0.1(rw,sync,fsid=0,sec=sys,insecure,no_subtree_check,no_root_squash)" > "$export_config"
 cat > "$server_config" <<'NFS_CONFIGURATION'
 [nfsd]
@@ -55,18 +56,4 @@ apt_ubuntu install --yes --no-install-recommends nfs-kernel-server rpcbind
 exportfs -ra
 systemctl restart nfs-server.service
 
-# A new Linux server still enters its NFSv4 grace period. Wait for it naturally
-# before doing OPENs; this fixture does not exercise reclaim or recovery.
-for attempt in {1..45}; do
-    if rpcinfo -n 2049 -t 127.0.0.1 100003 4 >/dev/null 2>&1 &&
-       [[ "$(cat /proc/fs/nfsd/v4_end_grace 2>/dev/null)" == Y ]]; then
-        break
-    fi
-    sleep 1
-done
-rpcinfo -n 2049 -t 127.0.0.1 100003 4
-[[ "$(cat /proc/fs/nfsd/v4_end_grace)" == Y ]]
-versions=" $(cat /proc/fs/nfsd/versions) "
-[[ "$versions" == *" +4 "* && "$versions" != *" -4.0 "* &&
-   "$versions" != *" +2 "* && "$versions" != *" +3 "* && "$versions" != *" +4.1 "* && "$versions" != *" +4.2 "* ]]
-[[ "$(ss -Hltn 'sport = :2049' | awk '{ print $4 }')" == 127.0.0.1:2049 ]]
+bash "$(dirname "$0")/wait-kernel-ready.sh"
