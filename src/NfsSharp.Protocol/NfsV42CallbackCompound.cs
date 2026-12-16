@@ -10,12 +10,14 @@ internal sealed record NfsV42CallbackSequence(
 
 /// <summary>
 /// Pure v4.2 CB_COMPOUND codec for CB_SEQUENCE alone or followed by CB_RECALL_SLOT
-/// or CB_OFFLOAD. It does not validate session state or execute callbacks.
+/// or CB_OFFLOAD. A private pNFS decoder can opt in to CB_LAYOUTRECALL framing.
+/// It does not validate session state or execute callbacks.
 /// </summary>
 internal abstract record NfsV42CallbackCompound(
     ReadOnlyMemory<byte> Tag, uint CallbackIdent, NfsV42CallbackSequence Sequence)
 {
     private const uint CbSequence = 11;
+    protected const uint CbLayoutRecall = 5;
     protected const uint CbRecallSlot = 10;
     protected const uint CbOffload = 15;
 
@@ -26,7 +28,8 @@ internal abstract record NfsV42CallbackCompound(
 
     internal static NfsV42CallbackCompound Decode(XdrReader reader) => Decode(reader, permitUnsupported: false);
 
-    internal static NfsV42CallbackCompound Decode(XdrReader reader, bool permitUnsupported)
+    internal static NfsV42CallbackCompound Decode(XdrReader reader, bool permitUnsupported,
+        bool decodeLayoutRecall = false)
     {
         var tag = reader.Opaque(MaxTag);
         if (reader.UInt() != 2)
@@ -46,6 +49,8 @@ internal abstract record NfsV42CallbackCompound(
             {
                 CbRecallSlot => new NfsV42SlotCallback(tag, callbackIdent, sequence, reader.UInt()),
                 CbOffload => NfsV42OffloadCallback.DecodeOperation(reader, tag, callbackIdent, sequence),
+                CbLayoutRecall when decodeLayoutRecall =>
+                    NfsV42LayoutRecallCallback.DecodeOperation(reader, tag, callbackIdent, sequence),
                 var op when permitUnsupported => new NfsV42UnsupportedCallback(tag, callbackIdent, sequence, op),
                 _ => throw new NfsException("Unsupported callback operation after CB_SEQUENCE.")
             };
