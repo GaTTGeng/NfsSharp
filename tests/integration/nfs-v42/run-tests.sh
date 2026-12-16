@@ -14,4 +14,5 @@ dotnet test tests/NfsSharp.Tests/NfsSharp.Tests.csproj -c Release \
     --results-directory "$results" 2>&1 | tee "$results/test-console.log"
 python3 tests/integration/require-trx.py 'NFSv4.2 session baseline' "$results/nfs-v42.trx" \
     NfsSharp.Tests.NfsV42IntegrationTests.ReadsMetadataOnMinorTwoAndReleasesTheSession \
-    NfsSharp.Tests.NfsV42IntegrationTests.TheIsolatedFixtureRejectsMinorOne | tee "$results/summary.txt"
+    NfsSharp.Tests.NfsV42IntegrationTests.TheIsolatedFixtureRejectsMinorOne \
+    NfsSharp.Tests.NfsV42IntegrationTests.OptInVerifiesSpaceReservationAndSparseExtentReadback | tee "$results/summary.txt"

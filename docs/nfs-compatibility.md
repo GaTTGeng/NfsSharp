@@ -1,6 +1,6 @@
 # NFS Compatibility
 
-NfsSharp provides managed NFS protocol and client APIs for .NET. NFSv3 over TCP remains the main facade. The source tree has separate [NFSv4.0](#supported-nfsv40-profile) and [NFSv4.1](#supported-nfsv41-profile) profiles for the supported direct helpers. The public client rejects v4.2.
+NfsSharp provides managed NFS protocol and client APIs for .NET. NFSv3 over TCP remains the main facade. The source tree has separate [NFSv4.0](#supported-nfsv40-profile) and [NFSv4.1](#supported-nfsv41-profile) profiles for the supported direct helpers. [Selected v4.2 operations](#nfsv42-advanced-operations) are experimental and require an explicit opt-in.
 
 This matrix describes the current `net10.0` source tree for the next release. The published 1.5.0 packages retain their experimental v4.0 designation and do not enable public v4.1; the .NET 9 runs below are historical evidence. The NFSv3 and Linux MIT Kerberos compatibility scope is unchanged from 1.4.0.
 
@@ -45,7 +45,8 @@ An implemented method without real-server verification remains partial or experi
 | [Direct NFSv4.0 helper profile](#supported-nfsv40-profile) | **Supported** | M5 |
 | Raw NFSv4.0 COMPOUND | **Experimental** | M5 |
 | [Direct NFSv4.1 helper profile](#supported-nfsv41-profile) | **Supported** | M5 |
-| NFSv4.2 SEEK, ALLOCATE, DEALLOCATE, COPY, and CLONE | Unsupported; public calls **Gated** | M5 |
+| NFSv4.2 SEEK, ALLOCATE, and DEALLOCATE | **Experimental**; explicit opt-in | M5 |
+| NFSv4.2 COPY, CLONE, and other advanced operations | **Gated** or not yet exposed | M5 |
 | Multi-server interoperability matrix | **Partial** | M2/M7 |
 | IPv6 and additional transport support | **Research** | M7 |
 
@@ -78,7 +79,7 @@ The high-level `NfsClient` remains NFSv3-only. The following evidence covers spe
 | --- | --- | --- |
 | [4.0](#supported-nfsv40-profile) | **Supported** for the listed helpers within the TCP/AUTH_SYS profile. Raw COMPOUND remains **Experimental**. | [Scripted peer](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs), [real Ubuntu kernel and Ganesha MEM jobs](../tests/integration/README.md#experimental-nfsv40-fixture), and [kernel service restart](../tests/NfsSharp.Tests/NfsV40KernelRestartTests.cs). [Operation baseline #111](https://github.com/GaTTGeng/NfsSharp/issues/111), [support evidence #114](https://github.com/GaTTGeng/NfsSharp/issues/114). |
 | [4.1](#supported-nfsv41-profile) | **Supported** for the listed helpers within the TCP/AUTH_SYS profile. Raw COMPOUND and advanced features remain **Gated**. | [Filesystem, session and recovery evidence](#nfsv41-session-operations). [Session setup #92](https://github.com/GaTTGeng/NfsSharp/issues/92), [recovery #112](https://github.com/GaTTGeng/NfsSharp/issues/112). |
-| [4.2](#nfsv42-advanced-operations) | Unsupported. The five public advanced helpers are **Gated**. | Local rejection and private argument fixtures only. [Per-operation validation #113](https://github.com/GaTTGeng/NfsSharp/issues/113). |
+| [4.2](#nfsv42-advanced-operations) | Limited **experimental** direct profile. COPY and CLONE are **Gated**; no other advanced features are enabled by the opt-in. | Separate Linux kernel and Ganesha VFS session and sparse-range tests. [Per-operation validation #113](https://github.com/GaTTGeng/NfsSharp/issues/113). |
 
 **Implemented** means code exists, not that it can be called or is supported. Internal results do not remove a public gate. The NFSv3 Kerberos tests do not apply to any minor version of NFSv4.
 
@@ -209,15 +210,15 @@ Dispatch is attempted at most once, even for reads. The metadata fixture uses a 
 
 ### NFSv4.2 advanced operations
 
-The public client still rejects minor version 2. The [internal v4.2 session tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) require Linux kernel NFS and Ganesha VFS to accept an explicit minor version 2 metadata session and reject minor version 1. The session sends the chosen version for registration, sequenced metadata requests and teardown. It requests operation fencing in EXCHANGE_ID for minor 2, and only if registration is explicitly rejected with INVAL, tries once more at the same minor version without the fencing bit. There is no version downgrade or replay after uncertain completion. This verifies the session and metadata exchange only, not an advanced operation, the public API or the wider NFSv4.2 feature set.
+The experimental direct profile requires explicit minor version 2, `EnableExperimentalNfsV42 = true`, and `PortmapPort = 0` with TCP/AUTH_SYS. It shares the v4.1-style single-slot session and documented basic direct helpers; no raw COMPOUND, automatic replay, or version downgrade is available. The [internal v4.2 session tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) require Linux kernel NFS and Ganesha VFS to accept minor version 2 and reject minor version 1. The session requests operation fencing in EXCHANGE_ID; only an explicit INVAL during registration permits one same-version retry without that optional bit.
 
-All five helpers are **gated**. [`V42HelpersDoNotReachTheV40Peer`](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) checks each rejection and a subsequent valid v4.0 call. The [COPY and CLONE tests](../tests/NfsSharp.Tests/NfsProtocolTests.cs) invoke private builders, not the public helpers. There is no advanced-operation result from a real v4.2 server for any row.
+The [range integration tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) exercise real opens and close, allocation and retained file size, neighboring data, hole reads, and SEEK results. `SeekExtentAsync` exposes the wire EOF flag. `SeekAsync.IsHole` instead reports a hole located before EOF. Beyond EOF, Linux returns NXIO while Ganesha VFS translates it to EOF. COPY and CLONE still fail locally even after opting in. Below minor version 2 all five helpers remain **gated**.
 
 | Operation | Public API | Local evidence | Not verified |
 | --- | --- | --- | --- |
-| SEEK | `SeekAsync` | Gate only | Data/hole offsets, end of file and range errors. |
-| ALLOCATE | `AllocateAsync` | Gate only | Space reservation, size changes and allocation failures. |
-| DEALLOCATE | `DeallocateAsync` | Gate only | Hole contents, retained size and range errors. |
+| SEEK | `SeekAsync`, `SeekExtentAsync` | Experimental: read-open state, data and hole offsets, backend-specific EOF outcome. | Additional filesystems, storage types and server versions. |
+| ALLOCATE | `AllocateAsync` | Experimental: write-open state, file growth and zero readback on the tested fixtures. | Storage exhaustion and durable reservation guarantees across failures. |
+| DEALLOCATE | `DeallocateAsync` | Experimental: write-open state, retained size, zeroed hole and unchanged adjacent data. | Additional filesystems, server versions and failure boundaries. |
 | COPY | `CopyAsync` | Gate and argument order | State IDs, short or failed copies, destination contents and cross-server limits. |
 | CLONE | `CloneAsync` | Gate, opcode and argument layout | State IDs, alignment, file contents and cross-filesystem limits. |
 
@@ -225,7 +226,7 @@ Other v4.2 opcode names have no dedicated client helpers. A local rejection does
 
 #### RFC 7862/7863 baseline feature inventory
 
-[RFC 7862 §13](https://datatracker.ietf.org/doc/html/rfc7862#section-13) classifies all new forechannel operations as optional overall. Some become required when their feature is implemented. The base v4.1-derived requirements are separate; a read-only client and a client with no backchannel have different obligations from a writable client with callbacks. [RFC 7863](https://datatracker.ietf.org/doc/html/rfc7863) defines the XDR. Extensions introduced by other RFCs, such as extended attributes, require a separate scope. No row below has public v4.2 support yet.
+[RFC 7862 §13](https://datatracker.ietf.org/doc/html/rfc7862#section-13) classifies all new forechannel operations as optional overall. Some become required when their feature is implemented. The base v4.1-derived requirements are separate; a read-only client and a client with no backchannel have different obligations from a writable client with callbacks. [RFC 7863](https://datatracker.ietf.org/doc/html/rfc7863) defines the XDR. Extensions introduced by other RFCs, such as extended attributes, require a separate scope. The inventory is not a support claim.
 
 | Feature | New operations or attributes | Interoperability evidence needed |
 | --- | --- | --- |

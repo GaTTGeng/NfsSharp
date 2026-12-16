@@ -8,7 +8,7 @@
 
 NfsSharp 是一个面向 .NET 的托管 NFS 客户端 SDK。它提供异步 API，可用于发现导出目录、挂载导出、浏览目录、读写文件、管理链接和属性，以及查询文件系统能力，无需调用本机 NFS 命令行工具。
 
-高层 `NfsClient` 支持基于 TCP 的 NFSv3。下一版本将分别正式支持 `NfsV4Client` 的 [NFSv4.0](docs/nfs-compatibility.md#supported-nfsv40-profile) 和 [NFSv4.1](docs/nfs-compatibility.md#supported-nfsv41-profile) 指定直连操作，连接限定为 TCP 和 AUTH_SYS。已发布的 1.5.0 包中 v4.0 仍是实验功能，公开 v4.1 尚未启用。v4.2 不支持，也不会自动降级。
+高层 `NfsClient` 支持基于 TCP 的 NFSv3。下一版本将分别正式支持 `NfsV4Client` 的 [NFSv4.0](docs/nfs-compatibility.md#supported-nfsv40-profile) 和 [NFSv4.1](docs/nfs-compatibility.md#supported-nfsv41-profile) 指定直连操作，连接限定为 TCP 和 AUTH_SYS。已发布的 1.5.0 包中 v4.0 仍是实验功能，公开 v4.1 尚未启用。[v4.2 直连](docs/nfs-compatibility.md#nfsv42-advanced-operations)仍是限功能的实验配置，需显式开启。
 
 ## NuGet 包
 
@@ -93,7 +93,7 @@ await client.UnMountDeviceAsync();
 
 - 基于 TCP 的 NFSv3 是当前主要支持的协议，也是高层 facade 唯一暴露的协议。
 - 尚未实现 NFSv2。
-- v4.0 和 v4.1 仅正式支持文档列出的 TCP/AUTH_SYS 直连操作。服务端、操作和恢复证据按小版本分别列出。原始 COMPOUND 仅在 v4.0 提供且仍属实验功能，v4.2 不支持。
+- v4.0 和 v4.1 仅正式支持文档列出的 TCP/AUTH_SYS 直连操作。服务端、操作和恢复证据按小版本分别列出。原始 COMPOUND 仅在 v4.0 提供且仍属实验功能。实验性 v4.2 连接不会自动降级。
 - 两个 v4 支持范围均不含自动重连、写入重放、租约续期或状态恢复，也不含锁、委托、回调和 RPCSEC_GSS。断连后须新建客户端，重试前先核实可能已经写入的数据。
 - 端到端行为取决于服务端导出策略、身份映射、防火墙、rpcbind 和 mountd 配置。
 - CI 在实际服务端跑集成测试；具体夹具、环境和范围见兼容性矩阵。

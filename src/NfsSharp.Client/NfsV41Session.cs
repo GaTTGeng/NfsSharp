@@ -154,16 +154,17 @@ internal sealed class NfsV41Session
         }
     }
 
-    private static bool IsSupportedOperation(NfsV4Op op) =>
+    private bool IsSupportedOperation(NfsV4Op op) =>
         op is NfsV4Op.PutRootFh or NfsV4Op.Putfh or NfsV4Op.Lookup or
             NfsV4Op.GetFh or NfsV4Op.GetAttr or NfsV4Op.ReadDir or NfsV4Op.SecInfo or
             NfsV4Op.ReclaimComplete or NfsV4Op.Read or NfsV4Op.Create or NfsV4Op.Open or
             NfsV4Op.Write or NfsV4Op.Commit or NfsV4Op.Close or NfsV4Op.Remove or
-            NfsV4Op.SaveFh or NfsV4Op.Rename;
+            NfsV4Op.SaveFh or NfsV4Op.Rename ||
+        (_minorVersion == 2 && op is (NfsV4Op.Allocate or NfsV4Op.Deallocate or NfsV4Op.Seek));
 
     private static bool NeedsCachedReply(NfsV4Op op) =>
         op is NfsV4Op.ReclaimComplete or NfsV4Op.Create or NfsV4Op.Open or NfsV4Op.Write or
-            NfsV4Op.Commit or NfsV4Op.Close or NfsV4Op.Remove or NfsV4Op.Rename;
+            NfsV4Op.Commit or NfsV4Op.Close or NfsV4Op.Remove or NfsV4Op.Rename or NfsV4Op.Allocate or NfsV4Op.Deallocate;
 
     // RFC 8881 §18.35. Use an independent owner and verifier, not a persistent
     // machine identity. Never adopt or tear down a previously confirmed owner.

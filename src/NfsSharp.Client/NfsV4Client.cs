@@ -8,7 +8,7 @@ namespace NfsSharp.Client;
 
 /// <summary>
 /// Direct NFSv4 client for the documented v4.0 and v4.1 TCP/AUTH_SYS profiles.
-/// NFSv4.2 is not supported.
+/// Limited NFSv4.2 operations are experimental and require an explicit opt-in.
 /// </summary>
 /// <remarks>Raw COMPOUND remains experimental. There is no automatic reconnect, replay, or lease recovery.</remarks>
 // Public methods expose the documented direct client API to external consumers.
@@ -57,8 +57,9 @@ public sealed class NfsV4Client : IAsyncDisposable
 
     /// <summary>Connect using AUTH_SYS. Set PortmapPort to zero for direct TCP port 2049.</summary>
     /// <remarks>
-    /// Minor version 1 requires an explicit direct connection and manages one
-    /// session slot. Minor versions other than 0 and 1 fail locally without a fallback.
+    /// Minor versions 1 and 2 require an explicit direct connection and manage one
+    /// session slot. Experimental minor version 2 additionally requires
+    /// <see cref="NfsClientOptions.EnableExperimentalNfsV42"/>. There is no minor-version fallback.
     /// A positive <see cref="NfsClientOptions.CommandTimeout"/> bounds a v4.0 portmapper lookup.
     /// </remarks>
     // ReSharper disable once MemberCanBePrivate.Global
@@ -70,15 +71,15 @@ public sealed class NfsV4Client : IAsyncDisposable
     {
         if (string.IsNullOrWhiteSpace(server))
             throw new NfsException("NFS server is empty.");
-        if (minorVersion == 2)
-            throw new NfsException("NFSv4.2 sessions are not supported. The client does not fall back.");
-        if (minorVersion > 1)
+        if (minorVersion > 2)
             throw new NfsException($"Unsupported NFSv4 minor version: {minorVersion}.");
 
         options ??= NfsClientOptions.Default;
+        if (minorVersion == 2 && !options.EnableExperimentalNfsV42)
+            throw new NfsException("NFSv4.2 sessions are not supported without EnableExperimentalNfsV42. The client does not fall back.");
         options.Validate(allowDirectNfs: true);
-        if (minorVersion == 1 && options.PortmapPort != 0)
-            throw new NfsException("NFSv4.1 requires a direct connection: set PortmapPort to zero.");
+        if (minorVersion != 0 && options.PortmapPort != 0)
+            throw new NfsException($"NFSv4.{minorVersion} requires a direct connection: set PortmapPort to zero.");
         if (options.GssMechanism is not null || options.GssMechanismFactory is not null)
             throw new NfsException("RPCSEC_GSS is not supported by this NFSv4 client.");
 
@@ -95,13 +96,13 @@ public sealed class NfsV4Client : IAsyncDisposable
 
         try
         {
-            if (minorVersion == 1)
+            if (minorVersion != 0)
             {
                 // Bind this session to this stream; never reconnect or replay RPC calls on its behalf.
                 var rpc = new RpcClient(client._nfs.Stream,
                     options with { MaxRetries = 0, MaxOutstandingRpcCallsPerConnection = 1 });
                 client._v41Rpc = rpc;
-                var session = await NfsV41Session.OpenAsync(rpc, ct);
+                var session = await NfsV41Session.OpenAsync(rpc, ct, minorVersion);
                 client._v41 = session;
                 client._clientId = session.ClientId;
                 // Fresh client identity: signal that there is no state to reclaim before normal OPENs.
@@ -138,7 +139,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         if (_minorVersion != 0)
-            throw new NfsException("Raw COMPOUND is not available on NFSv4.1 connections.");
+            throw new NfsException($"Raw COMPOUND is not available on NFSv4.{_minorVersion} connections.");
         RequireV40(request.MinorVersion);
         var tag = request.Tag;
         var operations = request.Operations;
@@ -219,7 +220,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         try
         {
             if (Volatile.Read(ref _disposingV41) != 0 || _v41 is not { } session)
-                throw new NfsException("NFSv4.1 session is not established.");
+                throw new NfsException($"NFSv4.{_minorVersion} session is not established.");
 
             var operations = request.Operations.Select(operation =>
             {
@@ -259,7 +260,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         return DecodeFattr(attrResult.Data!);
     }
 
-    /// <summary>PUTROOTFH + LOOKUP path, then READ. In v4.1 a single call can return fewer bytes than requested.</summary>
+    /// <summary>PUTROOTFH + LOOKUP path, then READ. A single call can return fewer bytes than requested.</summary>
     public async Task<byte[]> ReadAsync(string path, ulong offset, uint count, CancellationToken ct)
     {
         var requestCount = _v41 is { } session ? Math.Min(count, (uint)(session.MaxResultPayload - 256)) : count;
@@ -279,11 +280,11 @@ public sealed class NfsV4Client : IAsyncDisposable
         return data;
     }
 
-    /// <summary>PUTROOTFH + LOOKUP path, then WRITE. For v4.1 use <see cref="OpenWriteCloseAsync"/>.</summary>
+    /// <summary>PUTROOTFH + LOOKUP path, then WRITE. For minor versions 1 and 2 use <see cref="OpenWriteCloseAsync"/>.</summary>
     public async Task<int> WriteAsync(string path, ulong offset, ReadOnlyMemory<byte> data, NfsWriteStableHow stableHow, CancellationToken ct)
     {
-        if (_minorVersion == 1)
-            throw new NfsException("Use OpenWriteCloseAsync for writes on NFSv4.1 connections.");
+        if (_minorVersion != 0)
+            throw new NfsException($"Use OpenWriteCloseAsync for writes on NFSv4.{_minorVersion} connections.");
         ValidateWrite(data, stableHow);
         var stateId = NfsV4StateId.Anonymous;
         var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
@@ -329,7 +330,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         if (type == NfsV4FType.Reg)
         {
             ops.Add(MakeGuardedOpen(name, attributes?.Mode ?? 0x180));
-            await WithOpenFileAsync(ops, null, ct);
+            await WithOpenFileAsync(ops, static (_, _) => Task.FromResult(0), ct);
             return;
         }
         ops.Add(MakeCreateOp(name, type, attributes));
@@ -430,7 +431,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     {
         ValidateWrite(data, stableHow);
         if (_v41 is { } session && data.Length > session.MaxWritePayload)
-            throw new NfsException("NFSv4.1 write exceeds the negotiated request limit.");
+            throw new NfsException($"NFSv4.{_minorVersion} write exceeds the negotiated request limit.");
         var ops = MakeParentLookupOps(path, out var name);
         ops.Add(MakeOpenOp(name, NfsV4OpenShareAccess.Write, NfsV4OpenShareDeny.None));
         return await WithOpenFileAsync(ops, async (put, state) =>
@@ -445,8 +446,8 @@ public sealed class NfsV4Client : IAsyncDisposable
         }, ct);
     }
 
-    private async Task<int> WithOpenFileAsync(List<NfsV4Operation> ops,
-        Func<NfsV4Operation, NfsV4StateId, Task<int>>? write, CancellationToken ct)
+    private async Task<T> WithOpenFileAsync<T>(List<NfsV4Operation> ops,
+        Func<NfsV4Operation, NfsV4StateId, Task<T>> operation, CancellationToken ct)
     {
         ops.Add(MakeOp(NfsV4Op.GetFh));
         var response = await HelperCompoundAsync(new NfsV4CompoundRequest { Tag = "open", Operations = ops }, ct);
@@ -467,14 +468,14 @@ public sealed class NfsV4Client : IAsyncDisposable
             throw;
         }
 
-        // WRITE or COMMIT errors stop their COMPOUND. CLOSE must run separately,
-        // without replaying the write or hiding the original operation status.
+        // An operation error stops its COMPOUND. CLOSE must run separately,
+        // without replaying the operation or hiding its original status.
         var completed = false;
         try
         {
-            var written = write is null ? 0 : await write(opened.put, opened.state);
+            var result = await operation(opened.put, opened.state);
             completed = true;
-            return written;
+            return result;
         }
         finally
         {
@@ -507,10 +508,10 @@ public sealed class NfsV4Client : IAsyncDisposable
         var flags = result.UInt();
         NfsV4Bitmap.Decode(result);
         var delegation = result.UInt();
-        if (delegation != 0 && !(_minorVersion == 1 && delegation == 3)) // OPEN_DELEGATE_NONE_EXT
+        if (delegation != 0 && !(_minorVersion != 0 && delegation == 3)) // OPEN_DELEGATE_NONE_EXT
             throw new NfsException("Unexpected OPEN delegation: this client has no callback channel.");
-        if (_minorVersion == 1 && (flags & 2) != 0)
-            throw new NfsException("NFSv4.1 OPEN unexpectedly requires OPEN_CONFIRM.");
+        if (_minorVersion != 0 && (flags & 2) != 0)
+            throw new NfsException($"NFSv4.{_minorVersion} OPEN unexpectedly requires OPEN_CONFIRM.");
         var handle = response.Results[^1].Data!.Opaque(128);
         if (handle.Length == 0)
             throw new NfsException("Empty NFSv4 OPEN file handle.");
@@ -591,101 +592,90 @@ public sealed class NfsV4Client : IAsyncDisposable
 
     // --- NFSv4.2 Operations ---
 
-    /// <summary>SEEK — find data or hole in a sparse file (v4.2).</summary>
+    /// <summary>Find data or a hole in a sparse file on an experimental v4.2 connection.</summary>
+    /// <remarks>IsHole identifies a hole found before EOF. Use <see cref="SeekExtentAsync"/> for the explicit EOF flag.</remarks>
     public async Task<(ulong Offset, bool IsHole)> SeekAsync(string path, ulong offset, bool seekHole, CancellationToken ct)
     {
-        if (_minorVersion < 2)
-            throw new NfsException("SEEK requires NFSv4.2+.");
-
-        var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
-        foreach (var part in SplitPath(path))
-            ops.Add(MakeLookupOp(part));
-        ops.Add(MakeSeekOp(offset, seekHole));
-
-        var resp = await CompoundAsync(new NfsV4CompoundRequest { Tag = "seek", Operations = ops }, ct);
-        EnsureCompoundOk(resp, "SEEK");
-
-        var result = resp.Results[^1].Data!;
-        var eof = result.Bool();
-        var foundOffset = result.ULong();
-        return (foundOffset, eof);
+        var result = await SeekExtentAsync(path, offset, seekHole, ct);
+        return (result.Offset, seekHole && !result.EndOfFile);
     }
 
-    /// <summary>ALLOCATE — allocate space for a sparse file (v4.2).</summary>
-    public async Task AllocateAsync(string path, ulong offset, ulong length, CancellationToken ct)
+    /// <summary>Find the next data or hole and return the server's EOF flag (experimental v4.2).</summary>
+    public async Task<(ulong Offset, bool EndOfFile)> SeekExtentAsync(
+        string path, ulong offset, bool seekHole, CancellationToken ct)
     {
-        if (_minorVersion < 2)
-            throw new NfsException("ALLOCATE requires NFSv4.2+.");
-
-        var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
-        foreach (var part in SplitPath(path))
-            ops.Add(MakeLookupOp(part));
-        ops.Add(MakeAllocateOp(offset, length));
-
-        var resp = await CompoundAsync(new NfsV4CompoundRequest { Tag = "allocate", Operations = ops }, ct);
-        EnsureCompoundOk(resp, "ALLOCATE");
+        RequireV42("SEEK");
+        var ops = MakeParentLookupOps(path, out var name);
+        ops.Add(MakeOpenOp(name, NfsV4OpenShareAccess.Read, NfsV4OpenShareDeny.None));
+        return await WithOpenFileAsync(ops, async (put, state) =>
+        {
+            var response = await HelperCompoundAsync(new NfsV4CompoundRequest
+            {
+                Tag = "seek",
+                Operations = [put, MakeSeekOp(state, offset, seekHole)]
+            }, ct);
+            EnsureCompoundOk(response, "SEEK");
+            var result = response.Results[^1].Data!;
+            var eof = result.Bool();
+            var foundOffset = result.ULong();
+            if (!eof && foundOffset < offset)
+                throw new NfsException("NFSv4.2 SEEK returned an offset before the requested offset.");
+            return (foundOffset, eof);
+        }, ct);
     }
 
-    /// <summary>DEALLOCATE — punch a hole in a sparse file (v4.2).</summary>
-    public async Task DeallocateAsync(string path, ulong offset, ulong length, CancellationToken ct)
+    /// <summary>Reserve space in an existing file, extending it when needed (experimental v4.2).</summary>
+    public Task AllocateAsync(string path, ulong offset, ulong length, CancellationToken ct) =>
+        ChangeSpaceReservationAsync(path, offset, length, NfsV4Op.Allocate, ct);
+
+    /// <summary>Release space in a file range without truncating the file (experimental v4.2).</summary>
+    public Task DeallocateAsync(string path, ulong offset, ulong length, CancellationToken ct) =>
+        ChangeSpaceReservationAsync(path, offset, length, NfsV4Op.Deallocate, ct);
+
+    private async Task ChangeSpaceReservationAsync(
+        string path, ulong offset, ulong length, NfsV4Op operation, CancellationToken ct)
     {
-        if (_minorVersion < 2)
-            throw new NfsException("DEALLOCATE requires NFSv4.2+.");
-
-        var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
-        foreach (var part in SplitPath(path))
-            ops.Add(MakeLookupOp(part));
-        ops.Add(MakeDeallocateOp(offset, length));
-
-        var resp = await CompoundAsync(new NfsV4CompoundRequest { Tag = "deallocate", Operations = ops }, ct);
-        EnsureCompoundOk(resp, "DEALLOCATE");
+        var operationName = operation == NfsV4Op.Allocate ? "ALLOCATE" : "DEALLOCATE";
+        RequireV42(operationName);
+        if (length == 0 || offset > ulong.MaxValue - length)
+            throw new ArgumentOutOfRangeException(nameof(length), "The file range must be nonempty and not overflow.");
+        var ops = MakeParentLookupOps(path, out var name);
+        ops.Add(MakeOpenOp(name, NfsV4OpenShareAccess.Write, NfsV4OpenShareDeny.None));
+        await WithOpenFileAsync(ops, async (put, state) =>
+        {
+            var range = MakeOp(operation, w =>
+            {
+                state.Encode(w);
+                w.ULong(offset);
+                w.ULong(length);
+            });
+            var response = await HelperCompoundAsync(new NfsV4CompoundRequest
+            {
+                Tag = operationName,
+                Operations = [put, range]
+            }, ct);
+            EnsureCompoundOk(response, operationName);
+            return 0;
+        }, ct);
     }
 
-    /// <summary>COPY — server-side file copy (v4.2).</summary>
-    public async Task<ulong> CopyAsync(string srcPath, ulong srcOffset, string dstPath, ulong dstOffset, ulong count, CancellationToken ct)
+    private void RequireV42(string operation)
     {
-        if (_minorVersion < 2)
-            throw new NfsException("COPY requires NFSv4.2+.");
-
-        var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
-        foreach (var part in SplitPath(srcPath))
-            ops.Add(MakeLookupOp(part));
-        // SAVEFH parks the source handle while the destination path is walked from the root again.
-        ops.Add(MakeOp(NfsV4Op.SaveFh));
-        ops.Add(MakeOp(NfsV4Op.PutRootFh));
-        foreach (var part in SplitPath(dstPath))
-            ops.Add(MakeLookupOp(part));
-        ops.Add(MakeCopyOp(srcOffset, dstOffset, count));
-
-        var resp = await CompoundAsync(new NfsV4CompoundRequest { Tag = "copy", Operations = ops }, ct);
-        EnsureCompoundOk(resp, "COPY");
-
-        var result = resp.Results[^1].Data!;
-        var callbackCount = result.UInt();
-        for (var i = 0; i < callbackCount; i++)
-            NfsV4StateId.Decode(result);
-        return result.ULong(); // count written
+        if (_minorVersion != 2)
+            throw new NfsException($"{operation} requires NFSv4.2+.");
     }
 
-    /// <summary>CLONE — server-side copy-on-write / reflink (v4.2).</summary>
-    public async Task CloneAsync(string srcPath, string dstPath, CancellationToken ct)
-    {
-        if (_minorVersion < 2)
-            throw new NfsException("CLONE requires NFSv4.2+.");
+    /// <summary>COPY is not yet available, including on an experimental v4.2 connection.</summary>
+    public Task<ulong> CopyAsync(string srcPath, ulong srcOffset, string dstPath, ulong dstOffset,
+        ulong count, CancellationToken ct) => Task.FromException<ulong>(DisabledV42Operation("COPY"));
 
-        var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
-        foreach (var part in SplitPath(srcPath))
-            ops.Add(MakeLookupOp(part));
-        // Same SAVEFH pattern as COPY: keep the source current while the target path is walked.
-        ops.Add(MakeOp(NfsV4Op.SaveFh));
-        ops.Add(MakeOp(NfsV4Op.PutRootFh));
-        foreach (var part in SplitPath(dstPath))
-            ops.Add(MakeLookupOp(part));
-        ops.Add(MakeCloneOp(0, 0, 0));
+    /// <summary>CLONE is not yet available, including on an experimental v4.2 connection.</summary>
+    public Task CloneAsync(string srcPath, string dstPath, CancellationToken ct) =>
+        Task.FromException(DisabledV42Operation("CLONE"));
 
-        var resp = await CompoundAsync(new NfsV4CompoundRequest { Tag = "clone", Operations = ops }, ct);
-        EnsureCompoundOk(resp, "CLONE");
-    }
+    private NfsException DisabledV42Operation(string operation) => new(_minorVersion == 2
+        ? $"{operation} is not yet available on the experimental NFSv4.2 connection."
+        : $"{operation} requires NFSv4.2+.");
 
     // --- Operation Builders ---
 
@@ -741,7 +731,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         {
             w.UInt(0); // seqid
             const uint wantNoDelegation = 0x0400;
-            w.UInt((uint)access | (_minorVersion == 1 ? wantNoDelegation : 0));
+            w.UInt((uint)access | (_minorVersion != 0 ? wantNoDelegation : 0));
             w.UInt((uint)deny);
             w.ULong(_clientId);
             w.Str($"owner-{_clientId}-{Interlocked.Increment(ref _nextOpenOwner) - 1}");
@@ -804,28 +794,12 @@ public sealed class NfsV4Client : IAsyncDisposable
             w.UInt(0); // callback_ident
         });
 
-    private NfsV4Operation MakeSeekOp(ulong offset, bool seekHole) =>
+    private NfsV4Operation MakeSeekOp(NfsV4StateId state, ulong offset, bool seekHole) =>
         MakeOp(NfsV4Op.Seek, w =>
         {
-            NfsV4StateId.Anonymous.Encode(w);
+            state.Encode(w);
             w.ULong(offset);
             w.UInt(seekHole ? 1u : 0u); // SEEK_HOLE=1, SEEK_DATA=0
-        });
-
-    private NfsV4Operation MakeAllocateOp(ulong offset, ulong length) =>
-        MakeOp(NfsV4Op.Allocate, w =>
-        {
-            NfsV4StateId.Anonymous.Encode(w);
-            w.ULong(offset);
-            w.ULong(length);
-        });
-
-    private NfsV4Operation MakeDeallocateOp(ulong offset, ulong length) =>
-        MakeOp(NfsV4Op.Deallocate, w =>
-        {
-            NfsV4StateId.Anonymous.Encode(w);
-            w.ULong(offset);
-            w.ULong(length);
         });
 
     /// <summary>COPY with anonymous stateids and no source_server list (intra-server copy only).</summary>
@@ -1073,7 +1047,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     }
 
     /// <inheritdoc />
-    public ValueTask DisposeAsync() => _minorVersion == 1 ? DisposeV41Async() : DisconnectAsync();
+    public ValueTask DisposeAsync() => _minorVersion != 0 ? DisposeV41Async() : DisconnectAsync();
 
     private async ValueTask DisconnectV41Async()
     {
@@ -1089,7 +1063,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         }
     }
 
-    private ValueTask RetireConnectionAsync() => _minorVersion == 1 ? DisconnectV41Async() : DisconnectAsync();
+    private ValueTask RetireConnectionAsync() => _minorVersion != 0 ? DisconnectV41Async() : DisconnectAsync();
 
     private async ValueTask DisposeV41Async()
     {
@@ -1109,7 +1083,7 @@ public sealed class NfsV4Client : IAsyncDisposable
                 try { await session.CloseAsync(deadline.Token); }
                 catch (Exception ex) when (ex is NfsException or IOException or SocketException or OperationCanceledException)
                 {
-                    _logger?.LogDebug("NFSv4.1 session cleanup did not complete before closing the connection.");
+                    _logger?.LogDebug("NFSv4.{Minor} session cleanup did not complete before closing the connection.", _minorVersion);
                 }
             }
         }

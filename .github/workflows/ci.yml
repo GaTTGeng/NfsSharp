@@ -533,6 +533,8 @@ jobs:
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v41/setup-ganesha-vfs.sh v42 \
             2>&1 | tee "$NFS_V42_RESULTS_DIR/setup.log"
       - name: Verify native v4.2 session and reject minor version 1
+        env:
+          NFSSHARP_NFSV42_BACKEND: ${{ matrix.id }}
         run: bash tests/integration/nfs-v42/run-tests.sh "$NFS_V42_RESULTS_DIR"
       - name: Capture Linux kernel fixture evidence
         if: always() && matrix.id == 'linux-kernel'

@@ -57,4 +57,79 @@ public sealed class NfsV42IntegrationTests
         Assert.Equal(NfsV4Status.MinorVersMismatch, response.Status);
         Assert.Empty(response.Results);
     }
+
+    [NfsV42IntegrationFact]
+    public async Task OptInVerifiesSpaceReservationAndSparseExtentReadback()
+    {
+        const int block = 4096;
+        var data = Enumerable.Repeat((byte)0x53, 4 * block).ToArray();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(50));
+        var ct = timeout.Token;
+        await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
+        {
+            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+        }, ct);
+
+        var directory = $"run-{Guid.NewGuid():N}";
+        var parent = $"/writable/{directory}";
+        var file = $"{parent}/ranges.bin";
+        var created = false;
+        var passed = false;
+        await client.CreateAsync("/writable", directory, NfsV4FType.Dir, NfsSetAttributes.DirectoryDefault, ct);
+        try
+        {
+            await client.CreateAsync(parent, "ranges.bin", NfsV4FType.Reg, NfsSetAttributes.FileDefault, ct);
+            created = true;
+            var written = await client.OpenWriteCloseAsync(file, 0, data, NfsWriteStableHow.FileSync, ct);
+            Assert.Equal(data.Length, written);
+
+            await client.AllocateAsync(file, (ulong)data.Length, block, ct);
+            var allocated = await client.GetAttributesAsync(file, ct);
+            Assert.True(allocated.HasAttribute(NfsV4Attr.Size));
+            Assert.Equal(5UL * block, allocated.Size);
+            Assert.Equal(new byte[block], await client.ReadAsync(file, (ulong)data.Length, block, ct));
+
+            await client.DeallocateAsync(file, block, block, ct);
+            var punched = await client.GetAttributesAsync(file, ct);
+            Assert.Equal(allocated.Size, punched.Size);
+            Assert.Equal(data[..block], await client.ReadAsync(file, 0, block, ct));
+            Assert.Equal(new byte[block], await client.ReadAsync(file, block, block, ct));
+            Assert.Equal(data[(2 * block)..(3 * block)], await client.ReadAsync(file, 2 * block, block, ct));
+
+            Assert.Equal(((ulong)block, true), await client.SeekAsync(file, 0, seekHole: true, ct));
+            Assert.Equal((2UL * block, false), await client.SeekExtentAsync(file, block, seekHole: false, ct));
+            switch (Environment.GetEnvironmentVariable("NFSSHARP_NFSV42_BACKEND"))
+            {
+                case "linux-kernel":
+                    var beyondEof = await Assert.ThrowsAsync<NfsException>(() =>
+                        client.SeekExtentAsync(file, allocated.Size + 1, seekHole: false, ct));
+                    Assert.Equal(NfsV4Status.Nxio, beyondEof.Status);
+                    break;
+                case "ganesha-vfs":
+                    // Ganesha VFS translates lseek's ENXIO into successful EOF.
+                    Assert.True((await client.SeekExtentAsync(file, allocated.Size + 1, seekHole: false, ct)).EndOfFile);
+                    break;
+                default:
+                    throw new InvalidOperationException("The NFSv4.2 fixture must name its backend.");
+            }
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.AllocateAsync(file, ulong.MaxValue, 2, ct));
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.DeallocateAsync(file, 0, 0, ct));
+            await Assert.ThrowsAsync<NfsException>(() => client.CopyAsync(file, 0, file, 0, 1, ct));
+            await Assert.ThrowsAsync<NfsException>(() => client.CloneAsync(file, file, ct));
+            Assert.Equal(allocated.Size, (await client.GetAttributesAsync(file, ct)).Size);
+            passed = true;
+        }
+        finally
+        {
+            try
+            {
+                if (created) await client.RemoveAsync(parent, "ranges.bin", ct);
+                await client.RemoveAsync("/writable", directory, ct);
+            }
+            catch when (!passed)
+            {
+                // Preserve the primary test failure; the fixture is disposable.
+            }
+        }
+    }
 }

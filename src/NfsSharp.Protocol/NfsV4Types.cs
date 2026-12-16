@@ -541,6 +541,8 @@ public sealed class NfsV4CompoundResponse
                     CaptureFixedBytes(writer, reader, 16 + 5 * sizeof(uint));
                     break;
                 case NfsV4Op.ReclaimComplete when requestKnown:
+                case NfsV4Op.Allocate when requestKnown:
+                case NfsV4Op.Deallocate when requestKnown:
                     break;
                 case NfsV4Op.Seek:
                     CaptureBool(writer, reader);
