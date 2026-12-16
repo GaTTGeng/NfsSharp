@@ -242,7 +242,7 @@ internal sealed class RpcClient : IRpcCallClient, IAsyncDisposable
             if (arguments.Length != 0)
                 throw new ArgumentException("RPCSEC_GSS_DESTROY has no procedure arguments.", nameof(arguments));
 
-            return (await CallOnceReplyAsync(
+            var destroyed = await CallOnceReplyAsync(
                 await RequireHealthyConnectionAsync(ct),
                 NfsRpcConstants.ProgNfs,
                 nfsMajorVersion,
@@ -251,7 +251,10 @@ internal sealed class RpcClient : IRpcCallClient, IAsyncDisposable
                 ct,
                 controlProcedure: null,
                 controlContextHandle: null,
-                dataGssProcedure: RpcSecGssProc.Destroy)).Reply;
+                dataGssProcedure: RpcSecGssProc.Destroy);
+            if (nfsMajorVersion == 4 && destroyed.Body.Remaining != 0)
+                throw new NfsException("Unexpected body in the authenticated RPCSEC_GSS_DESTROY reply.");
+            return destroyed.Reply;
         }
 
         if (controlProcedure is not (RpcSecGssProc.Init or RpcSecGssProc.ContinueInit))
