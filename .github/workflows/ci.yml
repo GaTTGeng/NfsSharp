@@ -561,3 +561,42 @@ jobs:
           name: nfs-v42-session-baseline-${{ matrix.id }}
           path: TestResults/NfsV42SessionBaseline
           if-no-files-found: error
+
+  nfs-v42-kernel-reflink-integration:
+    name: NFSv4.2 reflink integration (Linux XFS)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NFS_V42_RESULTS_DIR: TestResults/NfsV42XfsReflink
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Start the private loopback NFSv4.2 XFS fixture
+        shell: bash
+        run: |
+          mkdir -p "$NFS_V42_RESULTS_DIR"
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v40/setup-kernel.sh v42-reflink \
+            2>&1 | tee "$NFS_V42_RESULTS_DIR/setup.log"
+      - name: Verify aligned native clone and independent destination writes
+        run: bash tests/integration/nfs-v42/run-reflink-tests.sh "$NFS_V42_RESULTS_DIR"
+      - name: Capture the XFS fixture evidence
+        if: always()
+        run: |
+          mkdir -p "$NFS_V42_RESULTS_DIR"
+          uname -a > "$NFS_V42_RESULTS_DIR/kernel-version.txt"
+          dpkg-query --show xfsprogs nfs-kernel-server > "$NFS_V42_RESULTS_DIR/package-versions.txt" 2>&1 || true
+          sudo cat /run/nfssharp-v42-reflink/xfs-info > "$NFS_V42_RESULTS_DIR/xfs-info.txt" 2>&1 || true
+          sudo cat /proc/fs/nfsd/versions > "$NFS_V42_RESULTS_DIR/nfs-versions.txt" 2>&1 || true
+          sudo journalctl --no-pager -u nfs-server.service > "$NFS_V42_RESULTS_DIR/nfs-server.log" 2>&1 || true
+      - name: Stop the isolated fixture and release only its verified loop mount
+        if: always()
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v42/cleanup-xfs-kernel.sh
+      - name: Upload Linux XFS reflink evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nfs-v42-linux-xfs-reflink
+          path: TestResults/NfsV42XfsReflink
+          if-no-files-found: error

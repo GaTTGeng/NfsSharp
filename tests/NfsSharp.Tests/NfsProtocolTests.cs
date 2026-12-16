@@ -2674,21 +2674,20 @@ public class NfsModelsTests
     }
 
     [Fact]
-    // NFSv4.2 COPY uses consecutive stateids for source and destination; both are sent as "current" (all-zero) placeholders here.
+    // COPY uses separate, already opened source and destination stateids.
     public void NfsV4Client_Copy_EncodesNfsV42CopyArgumentsInWireOrder()
     {
-        var client = CreateNfsV4Client(minorVersion: 2);
-        var method = typeof(NfsV4Client).GetMethod("MakeCopyOp", BindingFlags.Instance | BindingFlags.NonPublic);
+        var method = typeof(NfsV4Client).GetMethod("MakeCopyOp", BindingFlags.Static | BindingFlags.NonPublic);
         Assert.NotNull(method);
 
-        var op = (NfsV4Operation)method.Invoke(client, [3UL, 5UL, 7UL])!;
+        var source = new NfsV4StateId(Enumerable.Repeat((byte)1, 16).ToArray());
+        var destination = new NfsV4StateId(Enumerable.Repeat((byte)2, 16).ToArray());
+        var op = (NfsV4Operation)method.Invoke(null, [new NfsV42CopyRange(source, destination, 3, 5, 7)])!;
 
         Assert.Equal(NfsV4Op.Copy, op.Op);
         var reader = new XdrReader(op.Args!);
-        Assert.Equal(0u, reader.UInt());
-        Assert.Equal(new byte[12], reader.FixedBytes(12));
-        Assert.Equal(0u, reader.UInt());
-        Assert.Equal(new byte[12], reader.FixedBytes(12));
+        Assert.Equal(source.Data, NfsV4StateId.Decode(reader).Data);
+        Assert.Equal(destination.Data, NfsV4StateId.Decode(reader).Data);
         Assert.Equal(3UL, reader.ULong());
         Assert.Equal(5UL, reader.ULong());
         Assert.Equal(7UL, reader.ULong());
@@ -2701,19 +2700,18 @@ public class NfsModelsTests
     [Fact]
     public void NfsV4Client_Clone_UsesCloneOpcodeAndArgumentLayout()
     {
-        var client = CreateNfsV4Client(minorVersion: 2);
-        var method = typeof(NfsV4Client).GetMethod("MakeCloneOp", BindingFlags.Instance | BindingFlags.NonPublic);
+        var method = typeof(NfsV4Client).GetMethod("MakeCloneOp", BindingFlags.Static | BindingFlags.NonPublic);
         Assert.NotNull(method);
 
-        var op = (NfsV4Operation)method.Invoke(client, [11UL, 13UL, 17UL])!;
+        var source = new NfsV4StateId(Enumerable.Repeat((byte)3, 16).ToArray());
+        var destination = new NfsV4StateId(Enumerable.Repeat((byte)4, 16).ToArray());
+        var op = (NfsV4Operation)method.Invoke(null, [new NfsV42CopyRange(source, destination, 11, 13, 17)])!;
 
         Assert.Equal(NfsV4Op.Clone, op.Op);
         Assert.Equal(71u, (uint)op.Op);
         var reader = new XdrReader(op.Args!);
-        Assert.Equal(0u, reader.UInt());
-        Assert.Equal(new byte[12], reader.FixedBytes(12));
-        Assert.Equal(0u, reader.UInt());
-        Assert.Equal(new byte[12], reader.FixedBytes(12));
+        Assert.Equal(source.Data, NfsV4StateId.Decode(reader).Data);
+        Assert.Equal(destination.Data, NfsV4StateId.Decode(reader).Data);
         Assert.Equal(11UL, reader.ULong());
         Assert.Equal(13UL, reader.ULong());
         Assert.Equal(17UL, reader.ULong());

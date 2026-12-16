@@ -745,17 +745,115 @@ public sealed class NfsV4Client : IAsyncDisposable
             throw new NfsException($"{operation} requires NFSv4.2+.");
     }
 
-    /// <summary>COPY is not yet available, including on an experimental v4.2 connection.</summary>
-    public Task<ulong> CopyAsync(string srcPath, ulong srcOffset, string dstPath, ulong dstOffset,
-        ulong count, CancellationToken ct) => Task.FromException<ulong>(DisabledV42Operation("COPY"));
+    /// <summary>Synchronously copy a range between existing files on one server (experimental v4.2).</summary>
+    /// <remarks>
+    /// The destination range is overwritten without truncating the rest of the file.
+    /// A count of zero requests all remaining source bytes. The returned count may be short.
+    /// Check the destination after an ambiguous error; the client never repeats the mutation.
+    /// </remarks>
+    public async Task<ulong> CopyAsync(string srcPath, ulong srcOffset, string dstPath, ulong dstOffset,
+        ulong count, CancellationToken ct)
+    {
+        RequireV42("COPY");
+        return await WithCopyFilesAsync(srcPath, srcOffset, dstPath, dstOffset, count, async (source, destination, range) =>
+        {
+            var copied = await HelperCompoundAsync(new NfsV4CompoundRequest
+            {
+                Tag = "copy",
+                Operations = [source, MakeOp(NfsV4Op.SaveFh), destination, MakeCopyOp(range)]
+            }, ct);
+            if (copied.Status == NfsV4Status.OffloadNoReqs && copied.Results.LastOrDefault() is
+                { Op: NfsV4Op.Copy, Data: { } requirements })
+            {
+                var required = NfsV42CopyRequirements.Decode(requirements);
+                throw new NfsException(
+                    $"COPY requirements were not met (consecutive: {required.Consecutive}, synchronous: {required.Synchronous}).",
+                    copied.Status);
+            }
+            EnsureCompoundOk(copied, "COPY");
+            var result = NfsV42CopyResult.Decode(copied.Results[^1].Data!);
+            if (result.CallbackId is not null || !result.Requirements.Synchronous)
+                throw new NfsException("The server returned asynchronous COPY for a synchronous request. Verify the destination before retrying.");
+            if ((count != 0 && result.Count > count) ||
+                result.Count > ulong.MaxValue - srcOffset || result.Count > ulong.MaxValue - dstOffset)
+                throw new NfsException("COPY returned a count outside the requested file range.");
 
-    /// <summary>CLONE is not yet available, including on an experimental v4.2 connection.</summary>
+            if (result.Count != 0 && result.Committed != NfsWriteStableHow.FileSync)
+            {
+                // A zero COMMIT count commits from the requested offset to EOF.
+                var commitCount = result.Count > uint.MaxValue ? 0u : (uint)result.Count;
+                var committed = await HelperCompoundAsync(new NfsV4CompoundRequest
+                {
+                    Tag = "copy-commit",
+                    Operations = [destination, MakeCommitOp(dstOffset, commitCount)]
+                }, ct);
+                EnsureCompoundOk(committed, "COPY/COMMIT");
+                if (!result.Verifier.AsSpan().SequenceEqual(committed.Results[^1].Data!.FixedBytes(8)))
+                    throw new NfsException("COPY and COMMIT verifiers differ; copy durability is unknown.");
+            }
+            return result.Count;
+        }, ct);
+    }
+
+    /// <summary>Clone all source bytes to an existing destination file (experimental v4.2).</summary>
     public Task CloneAsync(string srcPath, string dstPath, CancellationToken ct) =>
-        Task.FromException(DisabledV42Operation("CLONE"));
+        CloneRangeAsync(srcPath, 0, dstPath, 0, 0, ct);
 
-    private NfsException DisabledV42Operation(string operation) => new(_minorVersion == 2
-        ? $"{operation} is not yet available on the experimental NFSv4.2 connection."
-        : $"{operation} requires NFSv4.2+.");
+    /// <summary>Reflink a range on one compatible backing filesystem (experimental v4.2).</summary>
+    /// <remarks>Respect the server's clone block size. A zero count requests all remaining source bytes.</remarks>
+    public async Task CloneRangeAsync(string srcPath, ulong srcOffset, string dstPath, ulong dstOffset,
+        ulong count, CancellationToken ct)
+    {
+        RequireV42("CLONE");
+        await WithCopyFilesAsync(srcPath, srcOffset, dstPath, dstOffset, count, async (source, destination, range) =>
+        {
+            var cloned = await HelperCompoundAsync(new NfsV4CompoundRequest
+            {
+                Tag = "clone",
+                Operations = [source, MakeOp(NfsV4Op.SaveFh), destination, MakeCloneOp(range)]
+            }, ct);
+            EnsureCompoundOk(cloned, "CLONE");
+            return 0;
+        }, ct);
+    }
+
+    /// <summary>Return the reported CLONE alignment in bytes, or null when omitted (experimental v4.2).</summary>
+    public async Task<uint?> GetCloneBlockSizeAsync(string path, CancellationToken ct)
+    {
+        RequireV42("CLONE_BLKSIZE");
+        var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
+        foreach (var part in SplitPath(path))
+            ops.Add(MakeLookupOp(part));
+        ops.Add(MakeOp(NfsV4Op.GetAttr, NfsV4Bitmap.Of(NfsV4Attr.CloneBlockSize).Encode));
+        var response = await HelperCompoundAsync(new NfsV4CompoundRequest { Tag = "clone-blksize", Operations = ops }, ct);
+        EnsureCompoundOk(response, "GETATTR(CLONE_BLKSIZE)");
+        var body = response.Results[^1].Data!;
+        var mask = NfsV4Bitmap.Decode(body);
+        var values = body.Opaque(sizeof(uint));
+        var present = mask.HasAttr(NfsV4Attr.CloneBlockSize);
+        var words = mask.Masks;
+        for (var i = 0; i < words.Length; i++)
+            if (words[i] != (present && i == 2 ? 1u << (int)(NfsV4Attr.CloneBlockSize % 32) : 0))
+                throw new NfsException("Unexpected attributes in the CLONE_BLKSIZE reply.");
+        if (body.Remaining != 0 || values.Length != (present ? sizeof(uint) : 0))
+            throw new NfsException("Invalid CLONE_BLKSIZE reply.");
+        return present ? new XdrReader(values).UInt() : null;
+    }
+
+    private Task<T> WithCopyFilesAsync<T>(string sourcePath, ulong sourceOffset, string destinationPath,
+        ulong destinationOffset, ulong count, Func<NfsV4Operation, NfsV4Operation, NfsV42CopyRange, Task<T>> operation,
+        CancellationToken ct)
+    {
+        if (sourceOffset > ulong.MaxValue - count || destinationOffset > ulong.MaxValue - count)
+            throw new ArgumentOutOfRangeException(nameof(count), "The requested file range must not overflow.");
+        var src = MakeParentLookupOps(sourcePath, out var sourceName);
+        var dst = MakeParentLookupOps(destinationPath, out var destinationName);
+        src.Add(MakeOpenOp(sourceName, NfsV4OpenShareAccess.Read, NfsV4OpenShareDeny.None));
+        dst.Add(MakeOpenOp(destinationName, NfsV4OpenShareAccess.Write, NfsV4OpenShareDeny.None));
+        return WithOpenFileAsync(src, (source, sourceState) => WithOpenFileAsync(dst,
+            (destination, destinationState) => operation(source, destination,
+                new NfsV42CopyRange(sourceState, destinationState, sourceOffset, destinationOffset, count)), ct), ct);
+    }
 
     // --- Operation Builders ---
 
@@ -882,29 +980,11 @@ public sealed class NfsV4Client : IAsyncDisposable
             w.UInt(seekHole ? 1u : 0u); // SEEK_HOLE=1, SEEK_DATA=0
         });
 
-    /// <summary>COPY with anonymous stateids and no source_server list (intra-server copy only).</summary>
-    private NfsV4Operation MakeCopyOp(ulong srcOffset, ulong dstOffset, ulong count) =>
-        MakeOp(NfsV4Op.Copy, w =>
-        {
-            w.UInt(0); w.FixedBytes(new byte[12]); // src stateid
-            w.UInt(0); w.FixedBytes(new byte[12]); // dst stateid
-            w.ULong(srcOffset);
-            w.ULong(dstOffset);
-            w.ULong(count);
-            w.Bool(false); // consecutive not required
-            w.Bool(true); // request synchronous copy
-            w.UInt(0); // source_server count for intra-server copy
-        });
+    private static NfsV4Operation MakeCopyOp(NfsV42CopyRange range) =>
+        MakeOp(NfsV4Op.Copy, w => range.EncodeIntraServerCopy(w, consecutive: false));
 
-    private NfsV4Operation MakeCloneOp(ulong srcOffset, ulong dstOffset, ulong count) =>
-        MakeOp(NfsV4Op.Clone, w =>
-        {
-            NfsV4StateId.Anonymous.Encode(w);
-            NfsV4StateId.Anonymous.Encode(w);
-            w.ULong(srcOffset);
-            w.ULong(dstOffset);
-            w.ULong(count);
-        });
+    private static NfsV4Operation MakeCloneOp(NfsV42CopyRange range) =>
+        MakeOp(NfsV4Op.Clone, range.EncodeClone);
 
     // --- Encoding / Decoding ---
 

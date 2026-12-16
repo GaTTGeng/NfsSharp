@@ -45,8 +45,8 @@ An implemented method without real-server verification remains partial or experi
 | [Direct NFSv4.0 helper profile](#supported-nfsv40-profile) | **Supported** | M5 |
 | Raw NFSv4.0 COMPOUND | **Experimental** | M5 |
 | [Direct NFSv4.1 helper profile](#supported-nfsv41-profile) | **Supported** | M5 |
-| NFSv4.2 SEEK, ALLOCATE, DEALLOCATE, and IO_ADVISE | **Experimental**; explicit opt-in and backend-specific operation availability | M5 |
-| NFSv4.2 COPY, CLONE, and other advanced operations | **Gated** or not yet exposed | M5 |
+| NFSv4.2 SEEK, ALLOCATE, DEALLOCATE, IO_ADVISE, synchronous intra-server COPY, and CLONE | **Experimental**; explicit opt-in and backend-specific operation availability | M5 |
+| NFSv4.2 asynchronous offload, inter-server COPY, and other advanced operations | **Gated** or not yet exposed | M5 |
 | Multi-server interoperability matrix | **Partial** | M2/M7 |
 | IPv6 and additional transport support | **Research** | M7 |
 
@@ -79,7 +79,7 @@ The high-level `NfsClient` remains NFSv3-only. The following evidence covers spe
 | --- | --- | --- |
 | [4.0](#supported-nfsv40-profile) | **Supported** for the listed helpers within the TCP/AUTH_SYS profile. Raw COMPOUND remains **Experimental**. | [Scripted peer](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs), [real Ubuntu kernel and Ganesha MEM jobs](../tests/integration/README.md#experimental-nfsv40-fixture), and [kernel service restart](../tests/NfsSharp.Tests/NfsV40KernelRestartTests.cs). [Operation baseline #111](https://github.com/GaTTGeng/NfsSharp/issues/111), [support evidence #114](https://github.com/GaTTGeng/NfsSharp/issues/114). |
 | [4.1](#supported-nfsv41-profile) | **Supported** for the listed helpers within the TCP/AUTH_SYS profile. Raw COMPOUND and advanced features remain **Gated**. | [Filesystem, session and recovery evidence](#nfsv41-session-operations). [Session setup #92](https://github.com/GaTTGeng/NfsSharp/issues/92), [recovery #112](https://github.com/GaTTGeng/NfsSharp/issues/112). |
-| [4.2](#nfsv42-advanced-operations) | Limited **experimental** direct profile. COPY and CLONE are **Gated**. | Separate Linux kernel and Ganesha VFS session, sparse-range and read-format tests. [Per-operation validation #113](https://github.com/GaTTGeng/NfsSharp/issues/113). |
+| [4.2](#nfsv42-advanced-operations) | Limited **experimental** direct profile. Async offload and inter-server COPY are not enabled. | Separate Linux kernel and Ganesha VFS session, sparse-range, read-format and copy tests; Linux XFS native CLONE. [Per-operation validation #113](https://github.com/GaTTGeng/NfsSharp/issues/113). |
 
 **Implemented** means code exists, not that it can be called or is supported. Internal results do not remove a public gate. The NFSv3 Kerberos tests do not apply to any minor version of NFSv4.
 
@@ -212,7 +212,7 @@ Dispatch is attempted at most once, even for reads. The metadata fixture uses a 
 
 The experimental direct profile requires explicit minor version 2, `EnableExperimentalNfsV42 = true`, and `PortmapPort = 0` with TCP/AUTH_SYS. It shares the v4.1-style single-slot session and documented basic direct helpers; no raw COMPOUND, automatic replay, or version downgrade is available. The [internal v4.2 session tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) require Linux kernel NFS and Ganesha VFS to accept minor version 2 and reject minor version 1. The session requests operation fencing in EXCHANGE_ID; only an explicit INVAL during registration permits one same-version retry without that optional bit.
 
-The [range integration tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) exercise real opens and close, allocation and retained file size, neighboring data, hole reads, and SEEK results. `SeekExtentAsync` exposes the wire EOF flag. `SeekAsync.IsHole` instead reports a hole located before EOF. The test requires NXIO when the requested starting offset is beyond EOF. COPY and CLONE still fail locally even after opting in. Below minor version 2 all five helpers remain **gated**.
+The [range integration tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) exercise real opens and close, allocation and retained file size, neighboring data, hole reads, and SEEK results. `SeekExtentAsync` exposes the wire EOF flag. `SeekAsync.IsHole` instead reports a hole located before EOF. The test requires NXIO when the requested starting offset is beyond EOF. Advanced helpers remain gated below minor version 2.
 
 | Operation | Public API | Local evidence | Not verified |
 | --- | --- | --- | --- |
@@ -221,8 +221,8 @@ The [range integration tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs)
 | DEALLOCATE | `DeallocateAsync` | Experimental: write-open state, retained size, zeroed hole and unchanged adjacent data. | Additional filesystems, server versions and failure boundaries. |
 | READ_PLUS | Internal only | Linux reconstructs the exact sparse file bytes. The packaged Ganesha VFS peer returns success and EOF but its extents omit written prefix bytes; ordinary READ proves those bytes were stored. Literal XDR fixtures separately cover whole-hole extents. | No public read path uses this response; Ganesha is incompatible for this operation in the tested package. |
 | IO_ADVISE | `ReadWithAdviceAsync` | Experimental: READ occurs on the same open state after the server accepts the advisory request. Ganesha VFS returned no accepted bits, while Linux returned NOTSUPP. | No verified backend that acts on a specific advice hint; no performance assurance. |
-| COPY | `CopyAsync` | Gate and argument order | State IDs, short or failed copies, destination contents and cross-server limits. |
-| CLONE | `CloneAsync` | Gate, opcode and argument layout | State IDs, alignment, file contents and cross-filesystem limits. |
+| COPY | `CopyAsync` | Experimental: synchronous same-server COPY, separate read/write OPEN state, exact Linux range readback with preserved neighboring bytes. Ganesha VFS returns NOTSUPP. A stability shortfall requires COMMIT with the same verifier. | Async and inter-server copy, other backends and cross-filesystem boundaries. |
+| CLONE | `CloneAsync`, `CloneRangeAsync`, `GetCloneBlockSizeAsync` | Experimental: native CLONE on Linux XFS with reflink enabled, reported allocation granularity and independent writes after clone. Ganesha VFS returns NOTSUPP. | Other reflink backends, cross-filesystem boundaries and arbitrary unaligned ranges. |
 
 Other v4.2 opcode names have no dedicated client helpers. A local rejection does not establish how a server would report an unsupported operation. An IO_ADVISE result reports the hints returned by the peer, not a promise to implement them.
 

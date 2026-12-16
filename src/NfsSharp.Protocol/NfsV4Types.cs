@@ -153,10 +153,12 @@ public static class NfsV4Status
     public const uint FileOpen = 10046;
     public const uint AdminRevoked = 10047;
     public const uint CbPathDown = 10048;
+    public const uint OffloadNoReqs = 10094;
 
     public static string Describe(uint status) => status switch
     {
         Ok => "OK",
+        OffloadNoReqs => "OFFLOAD_NO_REQS",
         Perm => "PERM",
         NoEnt => "NOENT",
         Io => "IO",
@@ -325,6 +327,7 @@ public sealed class NfsV4Bitmap
 // Attribute numbers are public protocol constants for callers building bitmap requests.
 public static class NfsV4Attr
 {
+    public const uint CloneBlockSize = 77;
     public const uint SupportedAttrs = 0;
     public const uint Type = 1;
     public const uint FhExpireType = 2;
@@ -479,9 +482,11 @@ public sealed class NfsV4CompoundResponse
                 Status = status,
                 // SETATTR is a struct, not a success-only union. Its result can report a
                 // partially applied attribute bitmap even when the operation fails.
-                Data = status == NfsV4Status.Ok || op == NfsV4Op.SetAttr
-                    ? CaptureOperationResult(op, reader, last, expected is not null)
-                    : null
+                Data = op == NfsV4Op.Copy && status == NfsV4Status.OffloadNoReqs
+                    ? CaptureCopyRequirements(reader)
+                    : status == NfsV4Status.Ok || op == NfsV4Op.SetAttr
+                        ? CaptureOperationResult(op, reader, last, expected is not null)
+                        : null
             });
         }
 
@@ -736,20 +741,14 @@ public sealed class NfsV4CompoundResponse
         }
     }
 
-    /// <summary>Captures COPY4res: callback stateids, count, committed, verifier, and flags.</summary>
-    private static void CaptureCopyResult(XdrWriter writer, XdrReader reader)
-    {
-        // Variable-length callback stateid list first; its count frames the rest of the result.
-        var callbackCount = CaptureUInt(writer, reader);
-        for (var i = 0; i < callbackCount; i++)
-            CaptureStateId(writer, reader);
+    private static void CaptureCopyResult(XdrWriter writer, XdrReader reader) =>
+        NfsV42CopyResult.Decode(reader).Encode(writer);
 
-        // Then count (hyper), committed, the 8-byte verifier, and the trailing boolean flags.
-        CaptureULong(writer, reader);
-        CaptureUInt(writer, reader);
-        CaptureFixedBytes(writer, reader, 8);
-        CaptureBool(writer, reader);
-        CaptureBool(writer, reader);
+    private static XdrReader CaptureCopyRequirements(XdrReader reader)
+    {
+        var writer = new XdrWriter();
+        NfsV42CopyRequirements.Decode(reader).Encode(writer);
+        return new XdrReader(writer.ToArray());
     }
 }
 // ReSharper restore PropertyCanBeMadeInitOnly.Global MemberCanBePrivate.Global AutoPropertyCanBeMadeGetOnly.Global
