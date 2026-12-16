@@ -114,11 +114,24 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
         {
             PortmapPort = 0, EnableExperimentalNfsV42 = true
         }, ct);
-        var result = await client.GetRecommendedV42AttributesAsync("/export", ct);
-        Assert.Null(result.SecurityLabel);
-        output.WriteLine($"Requested recommendations returned: SPACE_FREED={result.SpaceFreed.HasValue}, " +
-            $"CHANGE_ATTR_TYPE={result.ChangeAttrType.HasValue}.");
-        // Both attributes are optional. Omission is not a capability statement.
+        switch (Environment.GetEnvironmentVariable("NFSSHARP_NFSV42_BACKEND"))
+        {
+            case "linux-kernel":
+                var result = await client.GetRecommendedV42AttributesAsync("/export", ct);
+                Assert.Null(result.SecurityLabel);
+                output.WriteLine($"Requested recommendations returned: SPACE_FREED={result.SpaceFreed.HasValue}, " +
+                    $"CHANGE_ATTR_TYPE={result.ChangeAttrType.HasValue}.");
+                // Both attributes are optional. Omission is not a capability statement.
+                break;
+            case "ganesha-vfs":
+                var rejected = await Assert.ThrowsAsync<NfsException>(() =>
+                    client.GetRecommendedV42AttributesAsync("/export", ct));
+                Assert.Equal(NfsV4Status.Inval, rejected.Status);
+                output.WriteLine("The packaged Ganesha VFS rejected this optional attribute query with INVAL.");
+                break;
+            default:
+                throw new InvalidOperationException("The NFSv4.2 fixture must name its backend.");
+        }
     }
 
     [NfsV42IntegrationFact]
