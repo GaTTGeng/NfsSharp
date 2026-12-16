@@ -39,12 +39,12 @@ internal sealed class NfsV41Session
         _slot = new NfsV41SingleSlot(id);
     }
 
-    internal static async Task<NfsV41Session> OpenAsync(IRpcCallClient rpc, CancellationToken ct, uint minorVersion = 1)
+    internal static async Task<NfsV41Session> OpenAsync(IRpcCallClient rpc, CancellationToken ct, uint minorVersion = 1, bool negotiateFencing = true)
     {
         ArgumentNullException.ThrowIfNull(rpc);
         if (minorVersion is not (1 or 2))
             throw new ArgumentOutOfRangeException(nameof(minorVersion));
-        var (client, sequence) = await ExchangeAsync(rpc, minorVersion, ct);
+        var (client, sequence) = await ExchangeAsync(rpc, minorVersion, ct, negotiateFencing);
         var created = await CreateAsync(rpc, minorVersion, client, sequence, ct);
         var fore = created.Channels.Fore;
         var session = new NfsV41Session(rpc, minorVersion, client, created.Id, fore);
@@ -172,14 +172,14 @@ internal sealed class NfsV41Session
     // RFC 8881 §18.35. Use an independent owner and verifier, not a persistent
     // machine identity. Never adopt or tear down a previously confirmed owner.
     private static async Task<(ulong Client, uint Sequence)> ExchangeAsync(
-        IRpcCallClient rpc, uint minorVersion, CancellationToken ct)
+        IRpcCallClient rpc, uint minorVersion, CancellationToken ct, bool negotiateFencing)
     {
         XdrReader reply;
         try
         {
-            reply = await RequestAsync(requestFencing: minorVersion == 2);
+            reply = await RequestAsync(requestFencing: minorVersion == 2 && negotiateFencing);
         }
-        catch (NfsException ex) when (minorVersion == 2 && ex.Status == NfsV4Status.Inval)
+        catch (NfsException ex) when (negotiateFencing && minorVersion == 2 && ex.Status == NfsV4Status.Inval)
         {
             // Some v4.2 implementations reject the recommended fencing bit.
             // This is a definitive registration refusal, not a lost or uncertain reply.

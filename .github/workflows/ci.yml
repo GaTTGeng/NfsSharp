@@ -600,3 +600,31 @@ jobs:
           name: nfs-v42-linux-xfs-reflink
           path: TestResults/NfsV42XfsReflink
           if-no-files-found: error
+
+  nfs-v42-kernel-kerberos:
+    name: Internal NFSv4.2 Kerberos integration (Linux kernel)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NFS_V42_KRB_RESULTS: TestResults/NfsV42KernelKerberos
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Start the isolated loopback NFSv4.2 Kerberos fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$NFS_V42_KRB_RESULTS"
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v42-kerberos/setup.sh \
+            2>&1 | tee "$NFS_V42_KRB_RESULTS/setup.log"
+      - name: Verify krb5, krb5i and unauthenticated read denial
+        run: bash tests/integration/nfs-v42-kerberos/run-tests.sh "$NFS_V42_KRB_RESULTS"
+      - name: Upload only test evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nfs-v42-kernel-kerberos-results
+          path: TestResults/NfsV42KernelKerberos
+          if-no-files-found: error

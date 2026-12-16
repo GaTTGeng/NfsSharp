@@ -8,6 +8,7 @@ namespace NfsSharp.Client;
 internal sealed class RpcSecGssSession
 {
     private readonly NfsClientOptions _options;
+    private readonly uint _nfsMajorVersion;
     private readonly ILogger? _logger;
     internal SemaphoreSlim MechanismLock { get; } = new(1, 1);
     // ReSharper disable once ChangeFieldTypeToSystemThreadingLock
@@ -20,8 +21,11 @@ internal sealed class RpcSecGssSession
     private uint _nextSeqNum = 1;
     private bool _disposed;
 
-    internal RpcSecGssSession(NfsClientOptions options)
+    internal RpcSecGssSession(NfsClientOptions options, uint nfsMajorVersion = NfsRpcConstants.VerNfs)
     {
+        if (nfsMajorVersion is not (3 or 4))
+            throw new ArgumentOutOfRangeException(nameof(nfsMajorVersion));
+        _nfsMajorVersion = nfsMajorVersion;
         _options = options;
         _logger = options.Logger;
         _callSlots = new SemaphoreSlim(options.MaxOutstandingRpcCallsPerConnection);
@@ -151,7 +155,7 @@ internal sealed class RpcSecGssSession
         try
         {
             if (context is not null)
-                await rpcClient.CallRpcSecGssContextAsync(RpcSecGssProc.Destroy, context.ContextHandle, [], ct);
+                await rpcClient.CallRpcSecGssContextAsync(RpcSecGssProc.Destroy, context.ContextHandle, [], ct, _nfsMajorVersion);
         }
         finally
         {
@@ -547,7 +551,8 @@ internal sealed class RpcSecGssSession
                     controlProcedure,
                     contextHandle,
                     arguments.ToArray(),
-                    ct);
+                    ct,
+                    _nfsMajorVersion);
 
                 // The RPC envelope verifier is part of context establishment and must survive
                 // decoding so the final seq_window can be authenticated before publishing state.

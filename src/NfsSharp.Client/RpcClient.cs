@@ -232,8 +232,11 @@ internal sealed class RpcClient : IRpcCallClient, IAsyncDisposable
         RpcSecGssProc controlProcedure,
         byte[] contextHandle,
         byte[] arguments,
-        CancellationToken ct)
+        CancellationToken ct,
+        uint nfsMajorVersion)
     {
+        if (nfsMajorVersion is not (3 or 4))
+            throw new ArgumentOutOfRangeException(nameof(nfsMajorVersion));
         if (controlProcedure == RpcSecGssProc.Destroy)
         {
             if (arguments.Length != 0)
@@ -242,7 +245,7 @@ internal sealed class RpcClient : IRpcCallClient, IAsyncDisposable
             return (await CallOnceReplyAsync(
                 await RequireHealthyConnectionAsync(ct),
                 NfsRpcConstants.ProgNfs,
-                NfsRpcConstants.VerNfs,
+                nfsMajorVersion,
                 procedure: 0,
                 arguments,
                 ct,
@@ -257,7 +260,7 @@ internal sealed class RpcClient : IRpcCallClient, IAsyncDisposable
         return (await CallOnceReplyAsync(
             await RequireHealthyConnectionAsync(ct),
             NfsRpcConstants.ProgNfs,
-            NfsRpcConstants.VerNfs,
+            nfsMajorVersion,
             procedure: 0,
             arguments,
             ct,
