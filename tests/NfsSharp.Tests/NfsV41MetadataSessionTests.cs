@@ -176,6 +176,25 @@ public sealed class NfsV41MetadataSessionTests
     }
 
     [Fact]
+    public async Task ServerMayAdvertiseAnAdditionalRoleWithoutSelectingPnfs()
+    {
+        var peer = new Peer(Register(0x30000), Create(), Type(1, "export"), Destroy(), Release());
+        var entries = await NfsV41MetadataSession.ReadTypesAsync(peer, ["export"], CancellationToken.None);
+        Assert.Equal(NfsV4FType.Dir, Assert.Single(entries).Type);
+        peer.Verify();
+    }
+
+    [Fact]
+    public async Task PnfsOnlyServerIsRejectedBeforeCreatingASession()
+    {
+        var peer = new Peer(Register(0x20000));
+        var error = await Assert.ThrowsAsync<NfsException>(() =>
+            NfsV41MetadataSession.ReadTypesAsync(peer, ["export"], CancellationToken.None));
+        Assert.Contains("non-pNFS", error.Message);
+        peer.Verify();
+    }
+
+    [Fact]
     public async Task RefusedCreationDoesNotStartASequence()
     {
         var peer = new Peer(Register(), Create(status: 10005)); // TOOSMALL

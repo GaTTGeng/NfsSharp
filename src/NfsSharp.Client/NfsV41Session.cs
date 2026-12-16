@@ -160,8 +160,12 @@ internal sealed class NfsV41Session
         var client = reply.ULong();
         var sequence = reply.UInt();
         var flags = reply.UInt();
-        if ((flags & 0x80000000) != 0 || (flags & 0x70000) != 0x10000 || reply.UInt() != 0)
-            throw new NfsException("EXCHANGE_ID requires a fresh non-pNFS client with SP4_NONE.");
+        var protection = reply.UInt();
+        const uint confirmed = 0x8000_0000;
+        const uint nonPnfs = 0x0001_0000;
+        // The server can offer other roles alongside ordinary NFS. We do not use pNFS.
+        if ((flags & confirmed) != 0 || (flags & nonPnfs) == 0 || protection != 0)
+            throw new NfsException($"EXCHANGE_ID requires a fresh non-pNFS client with SP4_NONE (flags 0x{flags:X}, state protection {protection}).");
         reply.ULong(); // server owner minor ID
         reply.SkipOpaque(1024); // server owner major ID
         reply.SkipOpaque(1024); // server scope
