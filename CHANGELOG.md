@@ -10,6 +10,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `NfsSharp.Client` and `NfsSharp.Protocol` now target only `net10.0`. Retarget applications to .NET 10 before upgrading. Applications on .NET 8 or 9 can continue using the published 1.5.0 packages.
 
+### Changed
+
+- Define a [supported direct NFSv4.0 profile](docs/nfs-compatibility.md#supported-nfsv40-profile) for the documented helpers over TCP 2049 with AUTH_SYS. Verify the profile in CI against the Ubuntu Linux kernel server and the NFS-Ganesha MEM protocol fixture, including explicit reconnect and read-back after a kernel NFS service restart. Raw COMPOUND remains experimental, v4.1 remains internal and experimental, and v4.2 is unsupported. There is no automatic replay, lease reclaim or v4 Kerberos support.
+- Limit raw `CompoundAsync` to operations with implemented result layouts, even in the final position. Raw SETATTR retains the server's failure status and attributes-set bitmap.
+
+### Fixed
+
+- Apply `CommandTimeout` to NFSv4.0 port discovery, preserve whether the server supplied each decoded attribute, and use the same explicit directory handle for every READDIR page.
+
 ## [1.5.0] - 2026-12-14
 
 ### Added

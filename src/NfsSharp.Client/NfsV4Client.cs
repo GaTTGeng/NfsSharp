@@ -7,9 +7,10 @@ using NfsSharp.Protocol;
 namespace NfsSharp.Client;
 
 /// <summary>
-/// Experimental NFSv4.0 COMPOUND client. NFSv4.1 and v4.2 sessions are not supported.
-/// Covers wire encoding of the listed operations only; not a full-featured NFSv4 implementation.
+/// Direct NFSv4.0 client for the documented TCP/AUTH_SYS file and directory profile.
+/// NFSv4.1 and v4.2 are not supported by this public client.
 /// </summary>
+/// <remarks>Raw COMPOUND remains experimental. There is no automatic reconnect, replay, or lease recovery.</remarks>
 // Public methods expose the documented experimental client API to external consumers.
 // ReSharper disable UnusedMember.Global
 public sealed class NfsV4Client : IAsyncDisposable
@@ -46,7 +47,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     private static void RequireV40(uint minorVersion)
     {
         if (minorVersion is 1 or 2)
-            throw new NfsException($"NFSv4.{minorVersion} sessions are not supported. Only experimental NFSv4.0 is available.");
+            throw new NfsException($"NFSv4.{minorVersion} sessions are not supported. Only NFSv4.0 is available.");
         if (minorVersion != 0)
             throw new NfsException($"Unsupported NFSv4 minor version: {minorVersion}.");
     }
@@ -70,7 +71,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         options ??= NfsClientOptions.Default;
         options.Validate(allowDirectNfs: true);
         if (options.GssMechanism is not null || options.GssMechanismFactory is not null)
-            throw new NfsException("RPCSEC_GSS is not supported by the experimental NFSv4 client.");
+            throw new NfsException("RPCSEC_GSS is not supported by the NFSv4.0 client.");
 
         // Resolve first; every later socket open reuses this address.
         var ip = await ResolveAddressAsync(server, ct);
@@ -101,7 +102,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     public static Task<NfsV4Client> ConnectAsync(string server, CancellationToken ct) =>
         ConnectAsync(server, 0, null, ct);
 
-    /// <summary>Execute a v4.0 COMPOUND request. Results are positional and match the request operations.</summary>
+    /// <summary>Execute an experimental raw v4.0 COMPOUND. Results are positional and match the request operations.</summary>
     /// <remarks>
     /// Set MinorVersion to zero. A later minor version or an operation without a supported result
     /// layout is rejected before sending the request, even in the final position.

@@ -1,6 +1,6 @@
 # Getting Started
 
-NfsSharp provides managed .NET APIs for NFSv3 export discovery, mounting, directory traversal, file I/O, metadata, and file-system capability queries without invoking native NFS command-line tools.
+NfsSharp provides managed .NET APIs for NFSv3 export discovery, mounting, directory traversal, file I/O, metadata, and file-system capability queries without invoking native NFS command-line tools. The next release also covers selected direct NFSv4.0 operations on .NET 10.
 
 ## Install
 
@@ -87,6 +87,34 @@ await using var client = await NfsV3Client.ConnectAsync(
 var attributes = await client.GetAttributesAsync("documents/report.pdf", CancellationToken.None);
 Console.WriteLine($"{attributes.Size} bytes");
 ```
+
+## Use the direct NFSv4.0 client
+
+This example uses the next release's [supported v4.0 profile](nfs-compatibility.md#supported-nfsv40-profile). Connect to TCP 2049 without a portmapper or MOUNT exchange. Paths resolve from the server's v4 pseudo-root, not from a separate v3 mount. Use a trusted network: AUTH_SYS supplies numeric IDs and does not provide cryptographic authentication or encryption.
+
+```csharp
+using NfsSharp.Client;
+using NfsSharp.Protocol;
+
+using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+var options = new NfsClientOptions
+{
+    PortmapPort = 0,
+    UserId = 1000,
+    GroupId = 1000,
+    UsePrivilegedSourcePort = false,
+    CommandTimeout = TimeSpan.FromSeconds(10)
+};
+
+await using var client = await NfsV4Client.ConnectAsync(
+    "nfs.example.internal", minorVersion: 0, options, timeout.Token);
+
+var file = await client.GetAttributesAsync("/export/report.txt", timeout.Token);
+if (file.HasAttribute(NfsV4Attr.Size))
+    Console.WriteLine($"{file.Size} bytes");
+```
+
+After a transport failure, explicitly create a new client. If a mutation lost its reply, check the remote file or directory before deciding how to proceed. Neither the client nor this example replays a failed mutation.
 
 ## Inspect write and commit results
 

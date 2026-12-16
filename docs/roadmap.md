@@ -1,6 +1,6 @@
 # NfsSharp Roadmap
 
-NfsSharp is evolving into a dependable managed NFS SDK for .NET applications that need direct protocol access without invoking native NFS tools at runtime. NFSv3 over TCP is the supported product path; the direct NFSv4 APIs remain experimental.
+NfsSharp is a managed NFS SDK for .NET applications that need direct protocol access without invoking native NFS tools at runtime. NFSv3 over TCP remains the main facade. The next release includes the [scoped direct NFSv4.0 profile](nfs-compatibility.md#supported-nfsv40-profile); other minor versions and raw COMPOUND do not inherit that support.
 
 > This document records delivery intent and acceptance criteria, not release dates or a compatibility guarantee. GitHub milestones and issues are the source of truth for work assignment. The [compatibility matrix](nfs-compatibility.md) is the source of truth for supported behavior.
 
@@ -110,13 +110,13 @@ Deliver by minor version, not as one broad NFSv4 claim:
 2. **v4.1:** EXCHANGE_ID, CREATE_SESSION, SEQUENCE, slot management, session recovery, and backchannel/callback strategy.
 3. **v4.2:** SEEK, ALLOCATE, DEALLOCATE, COPY, CLONE, and only the advanced operations whose state and error semantics have real-server evidence.
 
-Each minor-version issue must name supported operations, server(s), auth mode, recovery expectations, and explicit unsupported operations. The existing direct `NfsV4Client` stays experimental until those gates are met.
+Each minor-version issue must name supported operations, server(s), auth mode, recovery expectations, and explicit unsupported operations. The direct v4.0 TCP/AUTH_SYS profile promises manual reconnection, not automatic replay, lease reclaim or a full v4.0 implementation. Ganesha production VFS coverage, lease recovery and broader server/authentication scenarios require separate evidence. v4.1 remains an internal experiment with the public gate in place; v4.2 remains unsupported.
 
 ### M6 — Public SDK Hardening (cross-cutting)
 
 **Scope:** API review and versioning, XML documentation, runnable examples, structured and redacted diagnostics, nullable and analyzer hygiene, package/readme validation, release notes, support policy, and upgrade guidance.
 
-**Release gate:** public changes have API documentation, a minimal example where useful, a compatibility-matrix update, package validation for `net10.0`, and no accidental experimental-to-supported promotion.
+**Release gate:** public changes have API documentation, a minimal example where useful, a compatibility-matrix update, package consumption validation on `net10.0`, and evidence for each deliberate support promotion.
 
 ### M7 — Compatibility Expansion Research
 

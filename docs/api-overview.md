@@ -4,7 +4,7 @@ NfsSharp is split into small packages so applications can depend on the layer th
 
 | Package | Main area |
 | --- | --- |
-| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | High-level NFSv3 facade, direct NFSv3 client APIs, and experimental direct NFSv4.0 COMPOUND APIs. |
+| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | High-level NFSv3 facade, direct NFSv3 APIs, and direct helpers for the defined NFSv4.0 TCP/AUTH_SYS profile. |
 | [`NfsSharp.Protocol`](https://www.nuget.org/packages/NfsSharp.Protocol) | XDR primitives, ONC RPC helpers, NFSv3/NFSv4 models, status codes, and RPCSEC_GSS abstractions. |
 
 The recommended entry point for applications is `NfsSharp.Client.NfsClient`, configured with `NfsClientBuilder`. Use `NfsV3Client` when you need direct mounted-client operations such as explicit handles, offset-based reads and writes, COMMIT, FSSTAT, FSINFO, PATHCONF, ACCESS, guarded `SETATTR`, or write/commit verifier inspection.
@@ -18,12 +18,13 @@ The recommended entry point for applications is `NfsSharp.Client.NfsClient`, con
 | `NfsClientBuilder` | Fluent configuration for credentials, privileged source ports, timeouts, retry behavior, bounded RPC concurrency, transfer sizes, directory caching, TCP options, logging, and RPCSEC_GSS hooks. |
 | `NfsClient` | Stateful convenience facade for connect, export listing, mount, directory traversal, file I/O, metadata, links, mutations, and unmount. |
 | `NfsV3Client` | Direct NFSv3 mounted client for export-relative and file-handle-oriented operations. |
-| `NfsV4Client` | Experimental direct NFSv4.0 COMPOUND client. NFSv4.1 and NFSv4.2 sessions are disabled. |
+| `NfsV4Client` | Direct NFSv4.0 helpers for the supported profile. Raw COMPOUND is experimental; public v4.1/v4.2 sessions are disabled. |
 
-NFSv3 over TCP is the primary supported protocol. The NFSv4 surface is experimental and does not yet carry the same compatibility and integration guarantees.
-The experimental `NfsV4Client` currently sends AUTH_SYS only. `ConnectAsync` rejects RPCSEC_GSS options or a nonzero minor version before network access. `CompoundAsync` requires `NfsV4CompoundRequest.MinorVersion` to be `0` (the default); it no longer ignores a conflicting value. These local rejections throw `NfsException` without a server status. The [minor-version matrix](nfs-compatibility.md#nfsv4-boundary) lists verified v4.0 operations and their limits.
+The high-level facade remains NFSv3 over TCP. In the next release, the [NFSv4.0 direct profile](nfs-compatibility.md#supported-nfsv40-profile) covers the listed helpers with `PortmapPort = 0`, TCP 2049 and AUTH_SYS. After a lost connection, create a new client; the original one will not automatically reconnect, retry a mutation, or reclaim leases. The published 1.5.0 packages retain their experimental v4.0 designation.
 
-For `GetAttributesAsync` and each `ReadDirAsync` entry, `NfsV4Fattr.HasAttribute(NfsV4Attr.Size)` (or another attribute number) checks whether that specific reply supplied the value. For example, an omitted size and a returned size of zero both read as `Size == 0`; only the latter has the Size bit set. This is not the server's supported-attributes list.
+`ConnectAsync` rejects RPCSEC_GSS options or nonzero minor versions before network access. `CompoundAsync` requires `NfsV4CompoundRequest.MinorVersion` to be `0`. These local rejections throw `NfsException` without a server status. The experimental v4.1 prototype is internal and v4.2 is unsupported.
+
+For a `GetAttributesAsync` result, `NfsV4Fattr.HasAttribute(NfsV4Attr.Size)` reports whether that reply supplied the value. An omitted size and a returned size of zero both read as `Size == 0`; only the latter has the Size bit set. For a `ReadDirAsync` entry, the requested attributes are type and file ID, not size. Presence describes the reply, not the server's supported-attributes list.
 
 `NfsV4SessionInfo` is a protocol model only. No public client creates a v4.1 session. On a v4.0 connection, `CompoundAsync` accepts only operations with a [defined result layout](nfs-compatibility.md#nfsv40-operation-evidence), including in the final position. It returns the original status, and a failed raw SETATTR still carries its returned attributes-set bitmap in `Data`. The [five v4.2 helpers](nfs-compatibility.md#nfsv42-advanced-operations) also throw `NfsException` locally, without sending an RPC.
 
