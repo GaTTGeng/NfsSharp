@@ -9,6 +9,8 @@ case "$profile" in
         squash=no_root_squash
         v40=y
         v41=n
+        v42=n
+        minor=0
         ;;
     v41-metadata)
         fixture=v41
@@ -16,6 +18,17 @@ case "$profile" in
         squash=root_squash
         v40=n
         v41=y
+        v42=n
+        minor=1
+        ;;
+    v42-session)
+        fixture=v42
+        mode=rw
+        squash=root_squash
+        v40=n
+        v41=n
+        v42=y
+        minor=2
         ;;
     *)
         echo "Unknown kernel NFS fixture: $profile" >&2
@@ -56,13 +69,9 @@ apt_ubuntu() {
 
 # Install the fixture configuration before package installation can start nfsd.
 install -d -m 0755 -- "$export_root/export" /etc/exports.d /etc/nfs.conf.d
-if [[ "$profile" == v40 ]]; then
-    printf '%s\n' 'NfsSharp disposable Linux kernel NFSv4.0 fixture' > "$export_root/.nfssharp-fixture"
-else
-    printf '%s\n' 'NfsSharp disposable Linux kernel NFSv4.1 fixture' > "$export_root/.nfssharp-fixture"
-fi
+printf '%s\n' "NfsSharp disposable Linux kernel NFSv4.$minor fixture" > "$export_root/.nfssharp-fixture"
 printf '%s\n' "$export_root 127.0.0.1($mode,sync,fsid=0,sec=sys,insecure,no_subtree_check,$squash)" > "$export_config"
-if [[ "$profile" == v41-metadata ]]; then
+if [[ "$profile" != v40 ]]; then
     # The nfsd pseudo-root and its directories share one filesystem. Keep the
     # metadata directory root-owned, and allow writes only in the fixture user's directory.
     install -d -m 0755 -o 2001 -g 2001 -- "$export_root/writable"
@@ -78,7 +87,7 @@ vers3 = n
 vers4 = y
 vers4.0 = $v40
 vers4.1 = $v41
-vers4.2 = n
+vers4.2 = $v42
 grace-time = 10
 NFS_CONFIGURATION
 

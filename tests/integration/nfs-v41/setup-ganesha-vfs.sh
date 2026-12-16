@@ -6,11 +6,16 @@ if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hoste
     exit 1
 fi
 
-readonly root=/srv/nfssharp-v41-vfs
-readonly state=/run/nfssharp-v41-vfs
-readonly unit=nfssharp-v41-vfs
+readonly profile=${1:-v41}
+case "$profile" in
+    v41|v42) ;;
+    *) echo "Unknown Ganesha VFS fixture: $profile" >&2; exit 1 ;;
+esac
+readonly root="/srv/nfssharp-$profile-vfs"
+readonly state="/run/nfssharp-$profile-vfs"
+readonly unit="nfssharp-$profile-vfs"
 readonly ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
-readonly config="$(realpath -- "$(dirname "$0")/ganesha-vfs.conf")"
+readonly config="$(realpath -- "$(dirname "$0")/../nfs-$profile/ganesha-vfs.conf")"
 
 for path in "$root" "$state" /run/systemd/system/nfs-ganesha.service; do
     if [[ -e "$path" || -L "$path" ]]; then

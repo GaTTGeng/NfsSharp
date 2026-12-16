@@ -498,3 +498,64 @@ jobs:
           name: nfs-v41-ganesha-vfs-integration-results
           path: TestResults/NfsV41GaneshaVfsIntegration
           if-no-files-found: error
+
+  nfs-v42-session-baseline:
+    name: Internal NFSv4.2 session integration (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: linux-kernel
+            name: Linux kernel
+          - id: ganesha-vfs
+            name: Ganesha VFS
+    env:
+      NFS_V42_RESULTS_DIR: TestResults/NfsV42SessionBaseline
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Start the loopback NFSv4.2 kernel fixture
+        if: matrix.id == 'linux-kernel'
+        shell: bash
+        run: |
+          mkdir -p "$NFS_V42_RESULTS_DIR"
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v40/setup-kernel.sh v42-session \
+            2>&1 | tee "$NFS_V42_RESULTS_DIR/setup.log"
+      - name: Start the loopback NFSv4.2 Ganesha fixture
+        if: matrix.id == 'ganesha-vfs'
+        shell: bash
+        run: |
+          mkdir -p "$NFS_V42_RESULTS_DIR"
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v41/setup-ganesha-vfs.sh v42 \
+            2>&1 | tee "$NFS_V42_RESULTS_DIR/setup.log"
+      - name: Verify native v4.2 session and reject minor version 1
+        run: bash tests/integration/nfs-v42/run-tests.sh "$NFS_V42_RESULTS_DIR"
+      - name: Capture Linux kernel fixture evidence
+        if: always() && matrix.id == 'linux-kernel'
+        run: |
+          mkdir -p "$NFS_V42_RESULTS_DIR"
+          uname -a > "$NFS_V42_RESULTS_DIR/kernel-version.txt"
+          sudo cat /proc/fs/nfsd/versions > "$NFS_V42_RESULTS_DIR/nfs-versions.txt" 2>&1 || true
+          sudo exportfs -v > "$NFS_V42_RESULTS_DIR/exports.txt" 2>&1 || true
+          sudo journalctl --no-pager -u nfs-server.service > "$NFS_V42_RESULTS_DIR/nfs-server.log" 2>&1 || true
+      - name: Capture Ganesha VFS fixture evidence
+        if: always() && matrix.id == 'ganesha-vfs'
+        run: |
+          mkdir -p "$NFS_V42_RESULTS_DIR"
+          sudo journalctl --no-pager -u nfssharp-v42-vfs.service > "$NFS_V42_RESULTS_DIR/journal.log"
+          if sudo test -f /run/nfssharp-v42-vfs/ganesha.log; then
+            sudo cat /run/nfssharp-v42-vfs/ganesha.log > "$NFS_V42_RESULTS_DIR/ganesha.log"
+          fi
+          cp tests/integration/nfs-v42/ganesha-vfs.conf "$NFS_V42_RESULTS_DIR/ganesha.conf"
+          sudo systemctl stop nfssharp-v42-vfs.service || true
+      - name: Upload NFSv4.2 session evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nfs-v42-session-baseline-${{ matrix.id }}
+          path: TestResults/NfsV42SessionBaseline
+          if-no-files-found: error

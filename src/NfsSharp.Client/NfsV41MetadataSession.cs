@@ -13,7 +13,7 @@ internal static class NfsV41MetadataSession
 
     // Validate the entire batch before registering any client or session.
     internal static async Task<Entry[]> ReadTypesAsync(
-        IRpcCallClient rpc, IReadOnlyList<string> names, CancellationToken ct)
+        IRpcCallClient rpc, IReadOnlyList<string> names, CancellationToken ct, uint minorVersion = 1)
     {
         ArgumentNullException.ThrowIfNull(rpc);
         ArgumentNullException.ThrowIfNull(names);
@@ -33,7 +33,7 @@ internal static class NfsV41MetadataSession
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
-        var session = await NfsV41Session.OpenAsync(rpc, deadline.Token);
+        var session = await NfsV41Session.OpenAsync(rpc, deadline.Token, minorVersion);
         var complete = false;
         try
         {
