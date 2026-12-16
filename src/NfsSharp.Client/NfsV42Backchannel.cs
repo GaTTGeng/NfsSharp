@@ -36,8 +36,10 @@ internal sealed class NfsV42Backchannel(uint callbackUser, uint callbackGroup)
     private int _recallPending;
     private int _recallFailed;
     private int _observedNull;
+    private int _observedCallbackRecord;
 
     internal bool ObservedNull => Volatile.Read(ref _observedNull) != 0;
+    internal bool ObservedCallbackRecord => Volatile.Read(ref _observedCallbackRecord) != 0;
     internal bool CanReceiveOffload =>
         Volatile.Read(ref _negotiated) is { Limits.MaxOperations: >= 2, Limits.MaxRequests: >= 1 };
 
@@ -86,6 +88,7 @@ internal sealed class NfsV42Backchannel(uint callbackUser, uint callbackGroup)
 
     internal byte[] HandleRecord(ReadOnlyMemory<byte> record)
     {
+        Volatile.Write(ref _observedCallbackRecord, 1);
         var reader = new XdrReader(record.ToArray());
         var xid = reader.UInt();
         if (reader.UInt() != 0 || reader.UInt() != 2)

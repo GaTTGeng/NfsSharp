@@ -92,8 +92,13 @@ internal sealed partial class NfsV41Session
         }
         catch (OperationCanceledException ex) when (uncertain)
         {
+            var reason = cancellationToken.IsCancellationRequested
+                ? "was canceled by the caller" : "timed out";
+            var evidence = backchannel.ObservedCallbackRecord
+                ? "Callback traffic arrived, but did not establish completion."
+                : "No callback record arrived on the negotiated connection.";
             throw new OperationCanceledException(
-                "Asynchronous COPY was interrupted; completion is unknown. Verify the destination before retrying.",
+                $"Asynchronous COPY {reason}; completion is unknown. {evidence} Verify the destination before retrying.",
                 ex, ex.CancellationToken);
         }
         finally
