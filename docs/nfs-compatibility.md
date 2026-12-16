@@ -110,8 +110,10 @@ On the current source tree, the raw `CompoundAsync` client accepts these v4.0 re
 
 The [integration scenarios](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs) exercise different parts of the table:
 
-- `GaneshaMem_AuthSys_ExercisesV40ThroughThePublicClient` checks security flavors, guarded creation and collision, literal directory names, stateful and anonymous I/O, metadata, same-directory rename and removal.
-- `GaneshaMem_ContinuesByHandleAndMovesBetweenDirectories` forces READDIR continuation, then checks file identity and bytes across a directory move.
+- `AuthSysExercisesNamespaceMetadataAndIo` checks security flavors, guarded creation and collision, literal directory names, stateful and anonymous I/O, metadata, same-directory rename and removal.
+- `ContinuesByHandleAndMovesBetweenDirectories` forces READDIR continuation, then checks file identity and bytes across a directory move.
+
+Current .NET 10 CI runs both scenarios against two fixture implementations: NFS-Ganesha 4.3 MEM and Ubuntu 24.04 Linux kernel NFS, each over loopback TCP 2049 using AUTH_SYS and a writable disposable `/export`. See the [fixture and artifacts](../tests/integration/README.md#experimental-nfsv40-fixture) for results and the exact package/kernel version. The kernel run does not establish compatibility with other exports, authentication settings, reclaim or restart recovery.
 
 The **scripted peer** checks the following representative [protocol errors](https://www.rfc-editor.org/rfc/rfc7530#section-13) in addition to successful replies. The table omits the `NFS4ERR_` prefix. These are not claims that both servers produced every error.
 

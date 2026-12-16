@@ -8,7 +8,7 @@ public sealed class NfsV40IntegrationFactAttribute : FactAttribute
     public NfsV40IntegrationFactAttribute()
     {
         if (Environment.GetEnvironmentVariable("NFSSHARP_RUN_NFSV40_INTEGRATION") != "1")
-            Skip = "Opt in only with the disposable NFSv4.0 Ganesha MEM fixture.";
+            Skip = "Opt in only with a disposable NFSv4.0 integration fixture.";
     }
 }
 
@@ -16,7 +16,7 @@ public sealed class NfsV40IntegrationFactAttribute : FactAttribute
 public sealed class NfsV40IntegrationTests
 {
     [NfsV40IntegrationFact]
-    public async Task GaneshaMem_AuthSys_ExercisesV40ThroughThePublicClient()
+    public async Task AuthSysExercisesNamespaceMetadataAndIo()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = timeout.Token;
@@ -84,7 +84,7 @@ public sealed class NfsV40IntegrationTests
     }
 
     [NfsV40IntegrationFact]
-    public async Task GaneshaMem_ContinuesByHandleAndMovesBetweenDirectories()
+    public async Task ContinuesByHandleAndMovesBetweenDirectories()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = timeout.Token;
@@ -138,7 +138,7 @@ public sealed class NfsV40IntegrationTests
         }
     }
 
-    // Seed and remove the exact wire component in our private MEM directory.
+    // Seed and remove the exact wire component in this run's private directory.
     // High-level mutation APIs intentionally reject backslashes in input names.
     private static async Task LiteralDirectoryAsync(NfsV4Client client, string parent, string leaf,
         NfsV4Op op, CancellationToken ct)

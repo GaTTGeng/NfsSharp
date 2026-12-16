@@ -353,3 +353,45 @@ jobs:
           name: nfs-v40-integration-results
           path: TestResults/NfsV40Integration
           if-no-files-found: error
+
+  nfs-v40-kernel-integration:
+    name: Experimental NFSv4.0 integration (Linux kernel)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NFS_V40_RESULTS_DIR: TestResults/NfsV40KernelIntegration
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Start the loopback Linux kernel NFSv4.0 fixture
+        shell: bash
+        run: |
+          mkdir -p "$NFS_V40_RESULTS_DIR"
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v40/setup-kernel.sh \
+            2>&1 | tee "$NFS_V40_RESULTS_DIR/setup.log"
+      - name: Run and verify NFSv4.0 integration tests
+        run: bash tests/integration/nfs-v40/run-tests.sh "$NFS_V40_RESULTS_DIR"
+      - name: Capture Linux kernel NFSv4.0 evidence
+        if: always()
+        run: |
+          set +e
+          mkdir -p "$NFS_V40_RESULTS_DIR"
+          {
+            uname -a
+            cat /etc/os-release
+            dpkg-query --show nfs-kernel-server nfs-common rpcbind
+          } > "$NFS_V40_RESULTS_DIR/server-version.txt" 2>&1
+          sudo cat /proc/fs/nfsd/versions > "$NFS_V40_RESULTS_DIR/nfs-versions.txt" 2>&1
+          rpcinfo -n 2049 -t 127.0.0.1 100003 4 > "$NFS_V40_RESULTS_DIR/rpcinfo.txt" 2>&1
+          sudo exportfs -v > "$NFS_V40_RESULTS_DIR/exports.txt" 2>&1
+          sudo journalctl --no-pager -u nfs-server.service > "$NFS_V40_RESULTS_DIR/nfs-server.log" 2>&1
+          exit 0
+      - name: Upload Linux kernel NFSv4.0 evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nfs-v40-kernel-integration-results
+          path: TestResults/NfsV40KernelIntegration
+          if-no-files-found: error

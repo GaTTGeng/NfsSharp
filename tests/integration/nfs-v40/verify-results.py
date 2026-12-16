@@ -4,8 +4,8 @@ import sys
 from xml.etree import ElementTree
 
 expected = {
-    "NfsSharp.Tests.NfsV40IntegrationTests.GaneshaMem_AuthSys_ExercisesV40ThroughThePublicClient",
-    "NfsSharp.Tests.NfsV40IntegrationTests.GaneshaMem_ContinuesByHandleAndMovesBetweenDirectories",
+    "NfsSharp.Tests.NfsV40IntegrationTests.AuthSysExercisesNamespaceMetadataAndIo",
+    "NfsSharp.Tests.NfsV40IntegrationTests.ContinuesByHandleAndMovesBetweenDirectories",
 }
 root = ElementTree.parse(sys.argv[1]).getroot()
 results = root.findall("./{*}Results/{*}UnitTestResult")
