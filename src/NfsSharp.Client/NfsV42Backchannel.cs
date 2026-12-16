@@ -7,7 +7,9 @@ internal sealed class NfsV42Backchannel(uint callbackUser, uint callbackGroup)
 {
     internal const uint ConnectionBackchannel = 0x0002;
     internal const uint Program = 0x4000_0000;
-    internal const uint Version = 4;
+    // RFC 7863 NFS_CB RPC program version, distinct from the NFS protocol
+    // major/minor values. Linux uses this XDR program version on the wire.
+    internal const uint Version = 1;
     internal static readonly NfsV41ChannelAttributes Offer = new(0, 65536, 65536, 4096, 2, 1, null);
 
     private const uint BadSession = 10052;
