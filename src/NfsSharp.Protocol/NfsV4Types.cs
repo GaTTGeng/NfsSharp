@@ -539,6 +539,9 @@ public sealed class NfsV4CompoundResponse
             {
                 case NfsV4Op.Clone:
                     break;
+                case NfsV4Op.WriteSame:
+                    NfsV42WriteSameResult.Decode(reader).Encode(writer);
+                    break;
                 case NfsV4Op.Copy:
                     CaptureCopyResult(writer, reader);
                     break;
@@ -548,6 +551,14 @@ public sealed class NfsV4CompoundResponse
                 case NfsV4Op.ReclaimComplete when requestKnown:
                 case NfsV4Op.Allocate when requestKnown:
                 case NfsV4Op.Deallocate when requestKnown:
+                    break;
+                case NfsV4Op.OffloadStatus:
+                    NfsV42OffloadWire.DecodeStatusSuccess(reader, writer);
+                    break;
+                case NfsV4Op.CopyNotify:
+                    NfsV42OffloadWire.DecodeCopyNotifySuccess(reader, writer);
+                    break;
+                case NfsV4Op.OffloadCancel:
                     break;
                 case NfsV4Op.Seek:
                     CaptureBool(writer, reader);
