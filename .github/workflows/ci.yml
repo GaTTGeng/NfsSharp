@@ -334,3 +334,22 @@ jobs:
       - name: Stop Linux kernel NFSv3 server
         if: always()
         run: sudo bash tests/integration/kernel-nfs/teardown.sh
+
+  nfs-v40-ganesha-integration:
+    name: Experimental NFSv4.0 integration (NFS-Ganesha)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Run and verify NFSv4.0 integration tests
+        run: bash tests/integration/nfs-v40/run.sh
+      - name: Upload NFSv4.0 integration evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nfs-v40-integration-results
+          path: TestResults/NfsV40Integration
+          if-no-files-found: error
