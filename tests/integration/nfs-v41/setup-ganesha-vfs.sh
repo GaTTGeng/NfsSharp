@@ -53,9 +53,18 @@ for attempt in {1..40}; do
     fi
     sleep 1
 done
-systemctl is-active --quiet "$unit.service"
-[[ "$(ss -Hltn 'sport = :2049' | awk '{ print $4 }')" == 127.0.0.1:2049 ]]
-[[ -z "$(ss -Hlun 'sport = :2049')" ]]
+systemctl is-active "$unit.service"
+tcp="$(ss -Hltn 'sport = :2049' | awk '{print $4}')"
+udp="$(ss -Hlun 'sport = :2049' | awk '{print $4}')"
+printf 'NFS TCP address: %s\nNFS UDP address: %s\n' "$tcp" "${udp:-none}"
+case "$tcp" in
+    127.0.0.1:2049|'[::ffff:127.0.0.1]:2049'|::ffff:127.0.0.1:2049) ;;
+    *) echo "Expected only the IPv4 loopback NFS listener." >&2; exit 1 ;;
+esac
+if [[ -n "$udp" ]]; then
+    echo "The Ganesha VFS fixture must not listen for UDP NFS." >&2
+    exit 1
+fi
 rpcinfo -n 2049 -t 127.0.0.1 100003 4
 dpkg-query --show nfs-ganesha nfs-ganesha-vfs rpcbind
 findmnt --noheadings --first-only --output FSTYPE --target "$root"
