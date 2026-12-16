@@ -317,6 +317,82 @@ public sealed class NfsV40ConformanceTests
     Call("raw", Root with { Error = 10008 }, GetFh));
 
     [Fact]
+    public Task GetAttributesCarriesTheReturnedMaskEvenForZeroValues() => Session(async (client, ct) =>
+    {
+        var absent = await client.GetAttributesAsync("/", ct);
+        var zero = await client.GetAttributesAsync("/", ct);
+        var nonzero = await client.GetAttributesAsync("/", ct);
+
+        Assert.Equal(0UL, absent.Size);
+        Assert.False(absent.HasAttribute(NfsV4Attr.Size));
+        Assert.Equal(0UL, zero.Size);
+        Assert.True(zero.HasAttribute(NfsV4Attr.Size));
+        Assert.Equal(64UL, nonzero.Size);
+        Assert.True(nonzero.HasAttribute(NfsV4Attr.Size));
+
+        foreach (var attrs in new[] { absent, zero, nonzero })
+        {
+            Assert.Equal(0u, attrs.Mode);
+            Assert.True(attrs.HasAttribute(NfsV4Attr.Mode));
+            Assert.False(attrs.HasAttribute(NfsV4Attr.Owner));
+            Assert.False(attrs.HasAttribute(68)); // Must not wrap to the Size bit.
+            Assert.Null(attrs.SupportedAttrs);
+        }
+
+        Assert.True((zero with { Size = 15 }).HasAttribute(NfsV4Attr.Size));
+        Assert.False(new NfsV4Fattr { Size = 15 }.HasAttribute(NfsV4Attr.Size));
+    }, AttributeReply(null), AttributeReply(0), AttributeReply(64));
+
+    private static Exchange AttributeReply(ulong? size) =>
+        Call("getattr", Root, new(9, FileMask, w =>
+        {
+            w.UInt(2);
+            w.UInt(size.HasValue ? 0x10u : 0u); // Size, bit 4.
+            w.UInt(0x2u); // Mode, bit 33.
+            var a = new XdrWriter();
+            if (size.HasValue) a.ULong(size.Value);
+            a.UInt(0);
+            w.Opaque(a.ToArray());
+        }));
+
+    [Fact]
+    public Task DirectoryEntriesCarryTheirOwnReturnedAttributeMask() => Session(async (client, ct) =>
+    {
+        var entries = await client.ReadDirAsync("/export", ct);
+        Assert.Equal(["absent", "zero", "nonzero"], entries.Select(entry => entry.Name));
+        var attrs = entries.Select(entry => Assert.IsType<NfsV4Fattr>(entry.Attributes)).ToArray();
+        Assert.Equal([0UL, 0UL, 51UL], attrs.Select(a => a.Fileid));
+        Assert.Equal([false, true, true], attrs.Select(a => a.HasAttribute(NfsV4Attr.Fileid)));
+        Assert.All(attrs, a =>
+        {
+            Assert.Equal(NfsV4FType.Reg, a.Type);
+            Assert.True(a.HasAttribute(NfsV4Attr.Type));
+            Assert.False(a.HasAttribute(NfsV4Attr.Size));
+        });
+    }, Call("readdir", Root, Export, GetFh, new(26, Page(0, 0), w =>
+    {
+        w.ULong(27);
+        Entry(3, "absent", null);
+        Entry(4, "zero", 0);
+        Entry(5, "nonzero", 51);
+        w.Bool(false);
+        w.Bool(true);
+
+        void Entry(ulong cookie, string name, ulong? fileid)
+        {
+            w.Bool(true);
+            w.ULong(cookie);
+            w.Str(name);
+            w.UInt(1);
+            w.UInt(fileid.HasValue ? 0x100002u : 0x2u); // File ID, bit 20; type, bit 1.
+            var a = new XdrWriter();
+            a.UInt(1);
+            if (fileid.HasValue) a.ULong(fileid.Value);
+            w.Opaque(a.ToArray());
+        }
+    })));
+
+    [Fact]
     public Task DirectoryPagesCarryTheVerifierAndDirectoryHandle() => Session(async (client, ct) =>
     {
         var entries = await client.ReadDirAsync("/export", ct);

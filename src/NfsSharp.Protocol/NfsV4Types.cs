@@ -794,13 +794,24 @@ public sealed class NfsV4OperationResult
 }
 // ReSharper restore PropertyCanBeMadeInitOnly.Global
 
-/// <summary>NFSv4 attributes decoded from GETATTR response.</summary>
+/// <summary>NFSv4 attributes decoded from a GETATTR result or READDIR entry.</summary>
 // ReSharper disable UnusedMember.Global
 // Public NFSv4 attribute properties preserve wire data for callers even when this client does not consume it.
 // ReSharper disable UnusedAutoPropertyAccessor.Global
 // Public wire-model properties are part of the library contract for callers and serializers.
 public sealed record NfsV4Fattr
 {
+    // The direct client decodes attributes in the first two bitmap4 words.
+    internal ulong ReturnedAttributeMask { get; init; }
+
+    /// <summary>Whether this reply included the given attribute number.</summary>
+    /// <remarks>
+    /// This describes only the decoded result, not server capabilities. An object created
+    /// by the caller has no reply metadata, so this returns false even for assigned values.
+    /// </remarks>
+    public bool HasAttribute(uint attributeNumber) =>
+        attributeNumber < 64 && (ReturnedAttributeMask & (1UL << (int)attributeNumber)) != 0;
+
     public NfsV4FType Type { get; init; }
     public ulong Change { get; init; }
     public ulong Size { get; init; }

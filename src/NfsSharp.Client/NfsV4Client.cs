@@ -178,6 +178,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     }
 
     /// <summary>PUTROOTFH + LOOKUP path, then GETATTR.</summary>
+    /// <remarks>Use <see cref="NfsV4Fattr.HasAttribute"/> to distinguish omitted attributes from returned default values.</remarks>
     public async Task<NfsV4Fattr> GetAttributesAsync(string path, CancellationToken ct)
     {
         var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
@@ -301,7 +302,10 @@ public sealed class NfsV4Client : IAsyncDisposable
     }
 
     /// <summary>Enumerate READDIR pages using the directory handle, cookie and verifier.</summary>
-    /// <remarks>Returned names are literal server components. A backslash is not a separator here, unlike in input paths.</remarks>
+    /// <remarks>
+    /// Returned names are literal server components. A backslash is not a separator here, unlike in input paths.
+    /// Use <see cref="NfsV4Fattr.HasAttribute"/> to check which attributes each entry includes.
+    /// </remarks>
     public async Task<List<NfsV4DirEntry>> ReadDirAsync(string path, CancellationToken ct)
     {
         var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
@@ -794,7 +798,10 @@ public sealed class NfsV4Client : IAsyncDisposable
             if ((words[i] & ~allowed.ElementAtOrDefault(i)) != 0)
                 throw new NfsException("Unexpected NFSv4 attribute in reply bitmap.");
         var attrReader = new XdrReader(reader.Opaque());
-        var attr = new NfsV4Fattr();
+        var attr = new NfsV4Fattr
+        {
+            ReturnedAttributeMask = words.ElementAtOrDefault(0) | ((ulong)words.ElementAtOrDefault(1) << 32)
+        };
 
         if (bitmap.HasAttr(NfsV4Attr.Type))
             attr = attr with { Type = (NfsV4FType)attrReader.UInt() };

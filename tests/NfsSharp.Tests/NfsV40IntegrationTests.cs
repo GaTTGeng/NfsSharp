@@ -38,6 +38,8 @@ public sealed class NfsV40IntegrationTests
             Assert.Equal("data", entry.Name);
             Assert.Equal(NfsV4FType.Reg, entry.Attributes!.Type);
             Assert.NotEqual(0UL, entry.Attributes.Fileid);
+            Assert.True(entry.Attributes.HasAttribute(NfsV4Attr.Fileid));
+            Assert.False(entry.Attributes.HasAttribute(NfsV4Attr.Size));
 
             const string literal = @"a\b";
             await LiteralDirectoryAsync(client, name, literal, NfsV4Op.Create, ct);
@@ -57,6 +59,8 @@ public sealed class NfsV40IntegrationTests
             Assert.Equal("text"u8.ToArray(), await client.ReadAsync(path, 0, 10, ct));
             var attr = await client.GetAttributesAsync(path, ct);
             Assert.Equal(4UL, attr.Size);
+            Assert.True(attr.HasAttribute(NfsV4Attr.Size));
+            Assert.True(attr.HasAttribute(NfsV4Attr.Mode));
             Assert.Equal(0x1a4u, attr.Mode & 0xfff);
             Assert.NotNull(attr.TimeAccess);
             Assert.NotNull(attr.TimeModify);
