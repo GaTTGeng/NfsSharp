@@ -552,6 +552,11 @@ public sealed class NfsV4CompoundResponse
                 case NfsV4Op.Copy:
                     CaptureCopyResult(writer, reader);
                     break;
+                case NfsV4Op.BindConnToSession when requestKnown:
+                    NfsV41BindAccepted.Decode(reader).Encode(writer);
+                    break;
+                case NfsV4Op.BackchannelCtl when requestKnown:
+                    break;
                 case NfsV4Op.Sequence when requestKnown:
                     CaptureFixedBytes(writer, reader, 16 + 5 * sizeof(uint));
                     break;
