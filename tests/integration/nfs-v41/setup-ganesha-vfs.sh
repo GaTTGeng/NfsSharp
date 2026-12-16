@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted || "$EUID" != 0 ]]; then
+    echo "The Ganesha VFS fixture needs a fresh GitHub-hosted runner and root." >&2
+    exit 1
+fi
+
+readonly root=/srv/nfssharp-v41-vfs
+readonly state=/run/nfssharp-v41-vfs
+readonly unit=nfssharp-v41-vfs
+readonly ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
+readonly config="$(realpath -- "$(dirname "$0")/ganesha-vfs.conf")"
+
+for path in "$root" "$state" /run/systemd/system/nfs-ganesha.service; do
+    if [[ -e "$path" || -L "$path" ]]; then
+        echo "Refusing to replace $path." >&2
+        exit 1
+    fi
+done
+if systemctl is-active --quiet nfs-ganesha.service ||
+   systemctl is-active --quiet nfs-server.service ||
+   [[ -n "$(ss -Hltn 'sport = :2049')" ]]; then
+    echo "Refusing to start the fixture over an existing NFS server." >&2
+    exit 1
+fi
+if [[ "$(findmnt --noheadings --first-only --output FSTYPE --target /srv)" != ext4 ]]; then
+    echo "The Ganesha VFS fixture requires the hosted runner's ext4 filesystem." >&2
+    exit 1
+fi
+[[ -f "$ubuntu_sources" ]]
+
+export DEBIAN_FRONTEND=noninteractive
+apt_ubuntu() {
+    apt-get -o "Dir::Etc::sourcelist=$ubuntu_sources" -o 'Dir::Etc::sourceparts=-' \
+        -o 'APT::Get::List-Cleanup=0' -o 'Acquire::Retries=3' "$@"
+}
+
+# Suppress the package's default daemon; only the isolated loopback configuration may start.
+systemctl mask --runtime nfs-ganesha.service
+apt_ubuntu update
+apt_ubuntu install --yes --no-install-recommends nfs-ganesha nfs-ganesha-vfs rpcbind
+
+install -d -m 0755 -- "$root/export"
+install -d -m 0755 -o 2001 -g 2001 -- "$root/writable"
+install -d -m 0700 -- "$state/recovery"
+systemd-run --unit "$unit" --property RuntimeMaxSec=720s \
+    "$(command -v ganesha.nfsd)" -F -f "$config" -L "$state/ganesha.log" -p "$state/nfs.pid"
+
+for attempt in {1..40}; do
+    if rpcinfo -n 2049 -t 127.0.0.1 100003 4 >/dev/null 2>&1; then
+        break
+    fi
+    sleep 1
+done
+systemctl is-active "$unit.service"
+tcp="$(ss -Hltn 'sport = :2049' | awk '{print $4}')"
+udp="$(ss -Hlun 'sport = :2049' | awk '{print $4}')"
+printf 'NFS TCP address: %s\nNFS UDP address: %s\n' "$tcp" "${udp:-none}"
+case "$tcp" in
+    127.0.0.1:2049|'[::ffff:127.0.0.1]:2049'|::ffff:127.0.0.1:2049) ;;
+    *) echo "Expected only the IPv4 loopback NFS listener." >&2; exit 1 ;;
+esac
+if [[ -n "$udp" ]]; then
+    echo "The Ganesha VFS fixture must not listen for UDP NFS." >&2
+    exit 1
+fi
+rpcinfo -n 2049 -t 127.0.0.1 100003 4
+dpkg-query --show nfs-ganesha nfs-ganesha-vfs rpcbind
+findmnt --noheadings --first-only --output FSTYPE --target "$root"
