@@ -23,7 +23,7 @@ bash tests/integration/nfs-v40/run.sh
 
 The Ganesha CI job runs the same script. It publishes TCP 2049 on loopback, waits for NFSv4 RPC readiness, and writes TRX, counts, package versions and logs under `TestResults/NfsV40Integration/run-*`. It removes the container on exit. A separate Ubuntu 24.04 GitHub-hosted job starts Linux kernel NFS with only v4.0 over loopback TCP and AUTH_SYS, waits for its initial grace period to end, and runs the same tests on its own disposable `/export`. That setup is CI-only and does not run on a local or shared runner.
 
-Both jobs run only `Category=NfsV40Integration` and require both named scenarios in a fresh TRX. Every result must pass, and the executed count must match. A skipped, missing or empty run fails even if `dotnet test` exits successfully.
+Both jobs run only `Category=NfsV40Integration` and require all public-client scenarios in a fresh TRX, including the non-root AUTH_SYS permission case. Every result must pass, and the executed count must match. A skipped, missing or empty run fails even if `dotnet test` exits successfully.
 
 The existing image pins Ganesha 4.3. The override selects minor version 0, AUTH_SYS and numeric owners. This is an operation check, not a grace-period, delegation or recovery test. The ordinary suite runs the scripted wire peer without Docker.
 
@@ -109,7 +109,7 @@ The `CI` workflow publishes real-server evidence separately from the normal buil
 | `Kerberos integration (Linux kernel)` | Configures the isolated MIT Kerberos, `gssproxy`, and Ubuntu Linux kernel NFSv3 server and runs tests marked `Category=KerberosIntegration`. | `kerberos-kernel-integration-results` |
 | `NFSv3 integration (NFS-Ganesha)` | Starts the repository NFS-Ganesha server and runs tests marked `Category=Integration`. | `nfs-v3-integration-results` |
 | `NFSv3 integration (Linux kernel)` | Installs and configures Ubuntu's kernel NFS server, then runs the same integration tests. | `nfs-v3-kernel-integration-results` |
-| `Experimental NFSv4.0 integration (NFS-Ganesha)` | Runs the two v4.0-only TCP/AUTH_SYS scenarios against the disposable MEM export and verifies their TRX results. | `nfs-v40-integration-results` |
+| `Experimental NFSv4.0 integration (NFS-Ganesha)` | Runs the three v4.0-only TCP/AUTH_SYS scenarios against the disposable MEM export and verifies their TRX results. | `nfs-v40-integration-results` |
 | `Experimental NFSv4.0 integration (Linux kernel)` | Runs and verifies the same v4.0-only TCP/AUTH_SYS scenarios on a fresh Ubuntu 24.04 kernel server with a disposable export. | `nfs-v40-kernel-integration-results` |
 
 The NFSv3 integration artifacts include test results, server versions and configuration evidence, RPC registrations, export state, and server logs captured even when tests fail. A pull request that changes verified NFSv3 behavior should have both server jobs passing, or the PR should explain why one is not relevant.

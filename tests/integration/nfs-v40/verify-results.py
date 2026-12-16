@@ -1,4 +1,4 @@
-"""Require both public-client scenarios, even when the test runner exits zero."""
+"""Require the public-client scenarios, even when the test runner exits zero."""
 
 import sys
 from xml.etree import ElementTree
@@ -6,6 +6,7 @@ from xml.etree import ElementTree
 expected = {
     "NfsSharp.Tests.NfsV40IntegrationTests.AuthSysExercisesNamespaceMetadataAndIo",
     "NfsSharp.Tests.NfsV40IntegrationTests.ContinuesByHandleAndMovesBetweenDirectories",
+    "NfsSharp.Tests.NfsV40IntegrationTests.NonRootAuthSysReadsPublicFilesAndCannotChangeOwnerOnlyObjects",
 }
 root = ElementTree.parse(sys.argv[1]).getroot()
 results = root.findall("./{*}Results/{*}UnitTestResult")
