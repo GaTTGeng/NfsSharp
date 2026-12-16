@@ -104,8 +104,6 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
             Assert.Equal(NfsV4Status.Nxio, beyondEof.Status);
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.AllocateAsync(file, ulong.MaxValue, 2, ct));
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.DeallocateAsync(file, 0, 0, ct));
-            await Assert.ThrowsAsync<NfsException>(() => client.CopyAsync(file, 0, file, 0, 1, ct));
-            await Assert.ThrowsAsync<NfsException>(() => client.CloneAsync(file, file, ct));
             Assert.Equal(allocated.Size, (await client.GetAttributesAsync(file, ct)).Size);
             passed = true;
         }
@@ -114,6 +112,72 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
             try
             {
                 if (created) await client.RemoveAsync(parent, "ranges.bin", ct);
+                await client.RemoveAsync("/writable", directory, ct);
+            }
+            catch when (!passed)
+            {
+                // Preserve the primary test failure; the fixture is disposable.
+            }
+        }
+    }
+
+    [NfsV42IntegrationFact]
+    public async Task CopiesExactRangeOnLinuxAndPreservesUnavailableStatusOnGanesha()
+    {
+        const int length = 8192;
+        const int sourceOffset = 511;
+        const int destinationOffset = 2049;
+        const int count = 3072;
+        var sourceBytes = Enumerable.Range(0, length).Select(i => (byte)(i % 251)).ToArray();
+        var destinationBytes = Enumerable.Repeat((byte)0x79, length).ToArray();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(50));
+        var ct = timeout.Token;
+        await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
+        {
+            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+        }, ct);
+        var directory = $"copy-{Guid.NewGuid():N}";
+        var parent = $"/writable/{directory}";
+        var source = $"{parent}/source.bin";
+        var destination = $"{parent}/destination.bin";
+        var sourceCreated = false;
+        var destinationCreated = false;
+        var passed = false;
+        await client.CreateAsync("/writable", directory, NfsV4FType.Dir, NfsSetAttributes.DirectoryDefault, ct);
+        try
+        {
+            await client.CreateAsync(parent, "source.bin", NfsV4FType.Reg, NfsSetAttributes.FileDefault, ct);
+            sourceCreated = true;
+            await client.CreateAsync(parent, "destination.bin", NfsV4FType.Reg, NfsSetAttributes.FileDefault, ct);
+            destinationCreated = true;
+            Assert.Equal(length, await client.OpenWriteCloseAsync(source, 0, sourceBytes, NfsWriteStableHow.FileSync, ct));
+            Assert.Equal(length, await client.OpenWriteCloseAsync(destination, 0, destinationBytes, NfsWriteStableHow.FileSync, ct));
+            switch (Environment.GetEnvironmentVariable("NFSSHARP_NFSV42_BACKEND"))
+            {
+                case "linux-kernel":
+                    Assert.Equal((ulong)count, await client.CopyAsync(source, sourceOffset, destination, destinationOffset, count, ct));
+                    sourceBytes.AsSpan(sourceOffset, count).CopyTo(destinationBytes.AsSpan(destinationOffset));
+                    break;
+                case "ganesha-vfs":
+                    var unsupported = await Assert.ThrowsAsync<NfsException>(() =>
+                        client.CopyAsync(source, sourceOffset, destination, destinationOffset, count, ct));
+                    Assert.Equal(NfsV4Status.NotSupp, unsupported.Status);
+                    var cloneUnsupported = await Assert.ThrowsAsync<NfsException>(() => client.CloneAsync(source, destination, ct));
+                    Assert.Equal(NfsV4Status.NotSupp, cloneUnsupported.Status);
+                    break;
+                default:
+                    throw new InvalidOperationException("The NFSv4.2 fixture must name its backend.");
+            }
+            Assert.Equal(destinationBytes, await client.ReadAsync(destination, 0, length, ct));
+            Assert.Equal(sourceBytes, await client.ReadAsync(source, 0, length, ct));
+            passed = true;
+        }
+        finally
+        {
+            try
+            {
+                if (destinationCreated) await client.RemoveAsync(parent, "destination.bin", ct);
+                if (sourceCreated) await client.RemoveAsync(parent, "source.bin", ct);
                 await client.RemoveAsync("/writable", directory, ct);
             }
             catch when (!passed)

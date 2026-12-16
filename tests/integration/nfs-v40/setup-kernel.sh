@@ -21,7 +21,7 @@ case "$profile" in
         v42=n
         minor=1
         ;;
-    v42-session)
+    v42-session|v42-reflink)
         fixture=v42
         mode=rw
         squash=root_squash
@@ -35,6 +35,10 @@ case "$profile" in
         exit 1
         ;;
 esac
+
+if [[ "$profile" == v42-reflink ]]; then
+    fixture=v42-reflink
+fi
 
 readonly export_root="/srv/nfssharp-$fixture-kernel"
 readonly export_config="/etc/exports.d/nfssharp-$fixture.exports"
@@ -67,6 +71,36 @@ apt_ubuntu() {
         -o 'APT::Get::List-Cleanup=0' -o 'Acquire::Retries=3' "$@"
 }
 
+if [[ "$profile" == v42-reflink ]]; then
+    # Keep the backing image separate from the NFS export. The private
+    # directory is also the proof of ownership used by fixture cleanup.
+    readonly state=/run/nfssharp-v42-reflink
+    if [[ -e "$state" || -L "$state" ]]; then
+        echo "Refusing to replace $state." >&2
+        exit 1
+    fi
+    mkdir -m 0700 -- "$state"
+    image="$(mktemp "$state/image.XXXXXXXX")"
+    readonly image
+    [[ -f "$image" && ! -L "$image" && "$(stat -c '%u:%h' -- "$image")" == 0:1 ]]
+    printf '%s\n' "$image" > "$state/image-path"
+    truncate --size=512M -- "$image"
+    apt_ubuntu update
+    apt_ubuntu install --yes --no-install-recommends xfsprogs
+    # mkfs receives only the regular file created above, never a device.
+    mkfs.xfs -m reflink=1 -d file=1,size=512m -- "$image"
+    mkdir -m 0755 -- "$export_root"
+    mount -t xfs -o loop,nodev,nosuid,noexec -- "$image" "$export_root"
+    findmnt --mountpoint "$export_root" --output TARGET,SOURCE,FSTYPE,OPTIONS
+    xfs_info "$export_root" | tee "$state/xfs-info"
+    grep -Eq 'reflink=1([[:space:]]|$)' "$state/xfs-info"
+    # Require actual clone support rather than just the superblock flag.
+    printf '%s\n' 'fixture reflink check' > "$export_root/.reflink-source"
+    cp --reflink=always -- "$export_root/.reflink-source" "$export_root/.reflink-destination"
+    cmp -- "$export_root/.reflink-source" "$export_root/.reflink-destination"
+    rm -- "$export_root/.reflink-source" "$export_root/.reflink-destination"
+fi
+
 # Install the fixture configuration before package installation can start nfsd.
 install -d -m 0755 -- "$export_root/export" /etc/exports.d /etc/nfs.conf.d
 printf '%s\n' "NfsSharp disposable Linux kernel NFSv4.$minor fixture" > "$export_root/.nfssharp-fixture"
@@ -97,3 +131,7 @@ exportfs -ra
 systemctl restart nfs-server.service
 
 bash "$(dirname "$0")/wait-kernel-ready.sh" "$profile"
+if [[ "$profile" == v42-reflink ]]; then
+    uname -r
+    dpkg-query --show nfs-kernel-server xfsprogs
+fi

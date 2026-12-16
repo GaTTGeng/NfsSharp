@@ -17,7 +17,7 @@ printf 'Linux kernel NFS versions:%s\n' "$versions"
 case "${1:-v40}" in
     v40) [[ "$versions" != *" -4.0 "* && "$versions" != *" +4.1 "* && "$versions" != *" +4.2 "* ]] ;;
     v41-metadata) [[ "$versions" == *" -4.0 "* && "$versions" == *" +4.1 "* && "$versions" != *" +4.2 "* ]] ;;
-    v42-session) [[ "$versions" == *" -4.0 "* && "$versions" != *" +4.1 "* && "$versions" == *" +4.2 "* ]] ;;
+    v42-session|v42-reflink) [[ "$versions" == *" -4.0 "* && "$versions" != *" +4.1 "* && "$versions" == *" +4.2 "* ]] ;;
     *)
         echo "Unknown kernel NFS fixture: $1" >&2
         exit 1

@@ -16,4 +16,5 @@ python3 tests/integration/require-trx.py 'NFSv4.2 session baseline' "$results/nf
     NfsSharp.Tests.NfsV42IntegrationTests.ReadsMetadataOnMinorTwoAndReleasesTheSession \
     NfsSharp.Tests.NfsV42IntegrationTests.TheIsolatedFixtureRejectsMinorOne \
     NfsSharp.Tests.NfsV42IntegrationTests.OptInVerifiesSpaceReservationAndSparseExtentReadback \
-    NfsSharp.Tests.NfsV42IntegrationTests.ReportsReadPlusAndIoAdviceResultsOnTheNamedBackend | tee "$results/summary.txt"
+    NfsSharp.Tests.NfsV42IntegrationTests.ReportsReadPlusAndIoAdviceResultsOnTheNamedBackend \
+    NfsSharp.Tests.NfsV42IntegrationTests.CopiesExactRangeOnLinuxAndPreservesUnavailableStatusOnGanesha | tee "$results/summary.txt"
