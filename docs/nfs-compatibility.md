@@ -209,7 +209,9 @@ Dispatch is attempted at most once, even for reads. The metadata fixture uses a 
 
 ### NFSv4.2 advanced operations
 
-All five helpers are **gated**. [`V42HelpersDoNotReachTheV40Peer`](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) checks each rejection and a subsequent valid v4.0 call. The [COPY and CLONE tests](../tests/NfsSharp.Tests/NfsProtocolTests.cs) invoke private builders, not the public helpers. There is no v4.2 session, request/response exchange or server result for any row.
+The public client still rejects minor version 2. The [internal v4.2 session tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) require Linux kernel NFS and Ganesha VFS to accept an explicit minor version 2 metadata session and reject minor version 1. The session sends the chosen version for registration, sequenced metadata requests and teardown. It requests operation fencing in EXCHANGE_ID for minor 2 but does not rely on the server providing it for recovery. This verifies the session and metadata exchange only, not an advanced operation, the public API or the wider NFSv4.2 feature set.
+
+All five helpers are **gated**. [`V42HelpersDoNotReachTheV40Peer`](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) checks each rejection and a subsequent valid v4.0 call. The [COPY and CLONE tests](../tests/NfsSharp.Tests/NfsProtocolTests.cs) invoke private builders, not the public helpers. There is no advanced-operation result from a real v4.2 server for any row.
 
 | Operation | Public API | Local evidence | Not verified |
 | --- | --- | --- | --- |
@@ -220,6 +222,24 @@ All five helpers are **gated**. [`V42HelpersDoNotReachTheV40Peer`](../tests/NfsS
 | CLONE | `CloneAsync` | Gate, opcode and argument layout | State IDs, alignment, file contents and cross-filesystem limits. |
 
 Other v4.2 opcode names have no dedicated client helpers. A local rejection does not establish how a server would report an unsupported operation.
+
+#### RFC 7862/7863 baseline feature inventory
+
+[RFC 7862 §13](https://datatracker.ietf.org/doc/html/rfc7862#section-13) classifies all new forechannel operations as optional overall. Some become required when their feature is implemented. The base v4.1-derived requirements are separate; a read-only client and a client with no backchannel have different obligations from a writable client with callbacks. [RFC 7863](https://datatracker.ietf.org/doc/html/rfc7863) defines the XDR. Extensions introduced by other RFCs, such as extended attributes, require a separate scope. No row below has public v4.2 support yet.
+
+| Feature | New operations or attributes | Interoperability evidence needed |
+| --- | --- | --- |
+| Space reservations and sparse files | ALLOCATE (59), DEALLOCATE (62), READ_PLUS (68), SEEK (69) | Compare readback, file size and data/hole offsets on a filesystem that implements the relevant operation. Check unsupported and partial results without changing file bytes unintentionally. |
+| Application data blocks | WRITE_SAME (70), required when application data blocks are implemented | Verify the repeated pattern on a server that implements the operation, including short writes and committed data. Ordinary WRITE is not evidence for WRITE_SAME. |
+| Same-server and inter-server file copying | COPY (60) is required for the respective copy feature; COPY_NOTIFY (61) is required for inter-server copy. OFFLOAD_CANCEL (66) and OFFLOAD_STATUS (67) are optional; CB_OFFLOAD is required with copy feature support per Table 6. | Use separately opened source and destination state, check exact bytes and count, and verify async completion/cancellation on a backchannel. Inter-server evidence requires two cooperating, separately authorized servers and the RPCSEC_GSSv3 copy privileges when server policy requires them. |
+| Server-side cloning | CLONE (71), recommended clone_blksize (77) | Verify exact bytes and alignment on a reflink-capable fixture, separate from COPY and from ext4-only evidence. |
+| I/O advice | IO_ADVISE (63) | Test what advice is accepted on a server that implements the operation. Accepted advice is not a guarantee of performance. |
+| Parallel NFS reporting | LAYOUTERROR (64), LAYOUTSTATS (65), both optional with pNFS | Require a real pNFS layout, metadata and data servers, and a client that manages layout and device state. The direct single-session path does not negotiate pNFS I/O. |
+| Change and space metadata | Recommended space_freed (78) and change_attr_type (79) | Confirm attribute presence and semantics, including explicit absence on filesystems that do not supply them. |
+| Labeled NFS | Recommended sec_label (80) in GETATTR/SETATTR | Require a server and test host configured with a matching supported labeled-NFS policy and controlled test data. An echoed opaque label without policy enforcement is not sufficient. |
+| Session fencing and inherited operation changes | EXCHANGE_ID fencing capability, a recommendation; GETDEVICELIST is forbidden in v4.2. | Distinguish a server returning the fence flag from proving that outstanding work finishes before session destruction. Retain explicit session-loss behavior and never replay an uncertain mutation. |
+
+The current internal baseline is one AUTH_SYS/TCP forechannel slot with no callback channel or transparent state recovery. It is not evidence for pNFS, authenticated or async offload, or labeled NFS. For the broader tracking criteria see [#113](https://github.com/GaTTGeng/NfsSharp/issues/113) and [#114](https://github.com/GaTTGeng/NfsSharp/issues/114).
 
 ### Promoting an NFSv4 operation
 
@@ -237,7 +257,8 @@ Before marking a specific operation **supported** in the minor-version matrix ([
 - [RFC 2203: RPCSEC_GSS Protocol Specification](https://www.rfc-editor.org/rfc/rfc2203)
 - [RFC 7530: Network File System Version 4 Protocol](https://www.rfc-editor.org/rfc/rfc7530)
 - [RFC 8881: Network File System Version 4 Minor Version 1 Protocol](https://www.rfc-editor.org/rfc/rfc8881)
-- [RFC 7862: Network File System Version 4 Minor Version 2 Protocol](https://www.rfc-editor.org/rfc/rfc7862)
+- [RFC 7862: Network File System Version 4 Minor Version 2 Protocol](https://datatracker.ietf.org/doc/html/rfc7862)
+- [RFC 7863: NFSv4.2 XDR Description](https://www.rfc-editor.org/rfc/rfc7863)
 
 ## Verification Approach
 

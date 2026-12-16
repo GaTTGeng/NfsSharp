@@ -31,10 +31,11 @@ public sealed class NfsV41MetadataSessionTests
         public void Verify() => Assert.Equal(steps.Length, Calls);
     }
 
-    private static Exchange Call(uint op, Exchange body, uint status = 0, uint resultCount = 1, uint requestCount = 0) => (r, w) =>
+    private static Exchange Call(uint op, Exchange body, uint status = 0, uint resultCount = 1,
+        uint requestCount = 0, uint minorVersion = 1) => (r, w) =>
     {
         var tag = r.Str();
-        Assert.Equal(1u, r.UInt());
+        Assert.Equal(minorVersion, r.UInt());
         Assert.Equal(requestCount == 0 ? (op == 53 ? 4u : 1u) : requestCount, r.UInt());
         Assert.Equal(op, r.UInt());
 
@@ -46,11 +47,11 @@ public sealed class NfsV41MetadataSessionTests
         body(r, w);
     };
 
-    private static Exchange Register(uint flags = 0x10000) => Call(42, (r, w) =>
+    private static Exchange Register(uint flags = 0x10000, uint minorVersion = 1) => Call(42, (r, w) =>
     {
         r.FixedBytes(8);
         Assert.Equal(16, r.Opaque(1024).Length);
-        Assert.Equal(0x10000u, r.UInt());
+        Assert.Equal(minorVersion == 2 ? 0x10004u : 0x10000u, r.UInt());
         Assert.Equal(0u, r.UInt()); // SP4_NONE
         Assert.Equal(0u, r.UInt());
 
@@ -66,9 +67,9 @@ public sealed class NfsV41MetadataSessionTests
         w.Str("fixture");
         w.ULong(1);
         w.UInt(0);
-    });
+    }, minorVersion: minorVersion);
 
-    private static Exchange Create(uint maxOperations = 4, uint status = 0) => Call(43, (r, w) =>
+    private static Exchange Create(uint maxOperations = 4, uint status = 0, uint minorVersion = 1) => Call(43, (r, w) =>
     {
         Assert.Equal(Client, r.ULong());
         Assert.Equal(SetupSequence, r.UInt());
@@ -85,9 +86,10 @@ public sealed class NfsV41MetadataSessionTests
         w.UInt(0);
         uint[] fore = [0, 8192, 8192, 2048, maxOperations, 1, 0];
         foreach (var word in fore.Concat(channel)) w.UInt(word);
-    }, status);
+    }, status, minorVersion: minorVersion);
 
-    private static Exchange Type(uint sequence, string name, uint status = 0, uint flags = 0) => Call(53, (r, w) =>
+    private static Exchange Type(uint sequence, string name, uint status = 0, uint flags = 0,
+        uint minorVersion = 1) => Call(53, (r, w) =>
     {
         Assert.Equal(Session, r.FixedBytes(16));
         Assert.Equal(sequence, r.UInt());
@@ -119,13 +121,14 @@ public sealed class NfsV41MetadataSessionTests
         w.UInt(2);
         w.UInt(4);
         w.UInt(2); // NF4DIR
-    }, status, status switch { 0 => 4, 2 => 3, 10052 => 1, _ => throw new ArgumentOutOfRangeException(nameof(status)) });
+    }, status, status switch { 0 => 4, 2 => 3, 10052 => 1, _ => throw new ArgumentOutOfRangeException(nameof(status)) },
+        minorVersion: minorVersion);
 
-    private static Exchange Destroy(uint status = 0) =>
-        Call(44, (r, _) => Assert.Equal(Session, r.FixedBytes(16)), status);
+    private static Exchange Destroy(uint status = 0, uint minorVersion = 1) =>
+        Call(44, (r, _) => Assert.Equal(Session, r.FixedBytes(16)), status, minorVersion: minorVersion);
 
-    private static Exchange Release() =>
-        Call(57, (r, _) => Assert.Equal(Client, r.ULong()));
+    private static Exchange Release(uint minorVersion = 1) =>
+        Call(57, (r, _) => Assert.Equal(Client, r.ULong()), minorVersion: minorVersion);
 
     [Fact]
     public async Task InitialSequenceIsIndependentOfSetupAndAdvancesPastLookupFailure()
@@ -136,6 +139,43 @@ public sealed class NfsV41MetadataSessionTests
             peer, ["export", "absent", "export"], CancellationToken.None);
         var directory = new NfsV41MetadataSession.Entry(0, NfsV4FType.Dir);
         Assert.Equal([directory, new(2, null), directory], entries);
+        peer.Verify();
+    }
+
+    [Fact]
+    public async Task MinorTwoIsUsedForSetupSequencedMetadataAndTeardown()
+    {
+        var peer = new Peer(Register(0x10004, minorVersion: 2), Create(minorVersion: 2),
+            Type(1, "export", minorVersion: 2), Type(2, "absent", 2, minorVersion: 2),
+            Type(3, "export", minorVersion: 2), Destroy(minorVersion: 2), Release(minorVersion: 2));
+        var entries = await NfsV41MetadataSession.ReadTypesAsync(
+            peer, ["export", "absent", "export"], CancellationToken.None, minorVersion: 2);
+        var directory = new NfsV41MetadataSession.Entry(0, NfsV4FType.Dir);
+        Assert.Equal([directory, new(2, null), directory], entries);
+        peer.Verify();
+    }
+
+    [Fact]
+    public async Task MinorTwoMismatchIsReturnedWithoutRetryOrDowngrade()
+    {
+        var peer = new Peer((r, w) =>
+        {
+            var tag = r.Str();
+            Assert.Equal(2u, r.UInt());
+            Assert.Equal(1u, r.UInt());
+            Assert.Equal(42u, r.UInt());
+            r.FixedBytes(8);
+            Assert.Equal(16, r.Opaque(1024).Length);
+            Assert.Equal(0x10004u, r.UInt());
+            Assert.Equal(0u, r.UInt());
+            Assert.Equal(0u, r.UInt());
+            w.UInt(10021); // NFS4ERR_MINOR_VERS_MISMATCH
+            w.Str(tag);
+            w.UInt(0);
+        });
+        var error = await Assert.ThrowsAsync<NfsException>(() =>
+            NfsV41Session.OpenAsync(peer, CancellationToken.None, minorVersion: 2));
+        Assert.Equal(10021u, error.Status);
         peer.Verify();
     }
 

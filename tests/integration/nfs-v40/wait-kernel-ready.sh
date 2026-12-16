@@ -12,10 +12,12 @@ done
 rpcinfo -n 2049 -t 127.0.0.1 100003 4
 [[ "$(cat /proc/fs/nfsd/v4_end_grace)" == Y ]]
 versions=" $(cat /proc/fs/nfsd/versions) "
-[[ "$versions" == *" +4 "* && "$versions" != *" +2 "* && "$versions" != *" +3 "* && "$versions" != *" +4.2 "* ]]
+printf 'Linux kernel NFS versions:%s\n' "$versions"
+[[ "$versions" == *" +4 "* && "$versions" != *" +2 "* && "$versions" != *" +3 "* ]]
 case "${1:-v40}" in
-    v40) [[ "$versions" != *" -4.0 "* && "$versions" != *" +4.1 "* ]] ;;
-    v41-metadata) [[ "$versions" == *" -4.0 "* && "$versions" == *" +4.1 "* ]] ;;
+    v40) [[ "$versions" != *" -4.0 "* && "$versions" != *" +4.1 "* && "$versions" != *" +4.2 "* ]] ;;
+    v41-metadata) [[ "$versions" == *" -4.0 "* && "$versions" == *" +4.1 "* && "$versions" != *" +4.2 "* ]] ;;
+    v42-session) [[ "$versions" == *" -4.0 "* && "$versions" != *" +4.1 "* && "$versions" == *" +4.2 "* ]] ;;
     *)
         echo "Unknown kernel NFS fixture: $1" >&2
         exit 1
