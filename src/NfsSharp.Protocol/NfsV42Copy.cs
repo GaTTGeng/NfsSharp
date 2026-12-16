@@ -60,11 +60,11 @@ internal readonly record struct NfsV42CopyRange(NfsV4StateId Source, NfsV4StateI
         writer.ULong(Count);
     }
 
-    internal void EncodeIntraServerCopy(XdrWriter writer, bool consecutive)
+    internal void EncodeIntraServerCopy(XdrWriter writer, bool consecutive, bool synchronous = true)
     {
         EncodeClone(writer);
         writer.Bool(consecutive);
-        writer.Bool(true); // Request synchronous COPY.
+        writer.Bool(synchronous);
         writer.UInt(0); // No source-server list for intra-server COPY.
     }
 }

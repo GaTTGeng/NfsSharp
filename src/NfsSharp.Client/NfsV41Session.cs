@@ -8,7 +8,7 @@ namespace NfsSharp.Client;
 /// An NFSv4.1-style forechannel session on an exclusive RPC connection without retries.
 /// The caller owns the transport. No recovery of prior state.
 /// </summary>
-internal sealed class NfsV41Session
+internal sealed partial class NfsV41Session
 {
     private const int AuthSysEnvelopeAllowance = 512;
     private const int SequenceAndCompoundWords = 12;
@@ -28,7 +28,7 @@ internal sealed class NfsV41Session
 
     internal bool ObservedCallbackNull => _backchannel?.ObservedNull == true;
     internal bool ReportedCallbackPathDown => Volatile.Read(ref _callbackPathDown) != 0;
-    internal bool IsRetired => _slot.IsRetired;
+    internal bool IsRetired => _slot.IsRetired || Volatile.Read(ref _asyncCopyRetired) != 0;
     internal ulong ClientId => _client;
     internal int MaxWritePayload => (int)_fore.MaxRequestSize - 1024;
     internal int MaxResultPayload => (int)_fore.MaxResponseSize - AuthSysEnvelopeAllowance;
@@ -118,7 +118,12 @@ internal sealed class NfsV41Session
             throw new NfsException("Could not advertise the recalled forechannel limit.", reply.Status);
     }
 
-    internal async Task<NfsV4CompoundResponse> CompoundAsync(string tag, CancellationToken ct,
+    internal Task<NfsV4CompoundResponse> CompoundAsync(string tag, CancellationToken ct,
+        params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations) =>
+        CompoundCoreAsync(tag, ct, null, null, operations);
+
+    private async Task<NfsV4CompoundResponse> CompoundCoreAsync(string tag, CancellationToken ct,
+        Action<NfsV41SingleSlot.Request>? beforeDispatch, Action<NfsV4CompoundResponse>? afterReply,
         params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations)
     {
         ct.ThrowIfCancellationRequested();
@@ -150,9 +155,11 @@ internal sealed class NfsV41Session
         await _lifetime.WaitAsync(ct);
         try
         {
-            if (_closed)
+            if (_closed || Volatile.Read(ref _asyncCopyRetired) != 0)
                 throw new NfsException($"NFSv4.{_minorVersion} session is closed.");
-            return await _slot.ExecuteOnceAsync(DispatchAsync, ct);
+            var reply = await _slot.ExecuteOnceAsync(DispatchAsync, ct);
+            afterReply?.Invoke(reply);
+            return reply;
         }
         finally
         {
@@ -170,6 +177,7 @@ internal sealed class NfsV41Session
             request.UInt(0); // only slot zero is in use
             request.Bool(cacheReply);
             request.Raw(arguments);
+            beforeDispatch?.Invoke(ticket);
             var reply = await CallAsync(_rpc, request, tag, _minorVersion, expected, _fore.MaxResponseSize, token);
             if (reply.Results.Count == 0 || reply.Results[0].Status != 0)
                 return new(reply.Status, default, reply);

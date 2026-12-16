@@ -29,14 +29,19 @@ internal sealed class NfsV42Backchannel(uint callbackUser, uint callbackGroup)
         Func<CancellationToken, Task> ReportForechannelLimit);
     private readonly CancellationTokenSource _stop = new();
     private Negotiated? _negotiated;
+    private NfsV42OffloadIntent? _offload;
     private uint? _lastSequence;
     private byte[]? _lastRequest;
     private byte[]? _lastResult;
     private int _recallPending;
     private int _recallFailed;
     private int _observedNull;
+    private int _observedCallbackRecord;
 
     internal bool ObservedNull => Volatile.Read(ref _observedNull) != 0;
+    internal bool ObservedCallbackRecord => Volatile.Read(ref _observedCallbackRecord) != 0;
+    internal bool CanReceiveOffload =>
+        Volatile.Read(ref _negotiated) is { Limits.MaxOperations: >= 2, Limits.MaxRequests: >= 1 };
 
     internal void EncodeOffer(XdrWriter writer)
     {
@@ -59,11 +64,31 @@ internal sealed class NfsV42Backchannel(uint callbackUser, uint callbackGroup)
     internal void Retire()
     {
         Volatile.Write(ref _negotiated, null);
+        Interlocked.Exchange(ref _offload, null)?.Abandon();
         _stop.Cancel();
+    }
+
+    internal void ReserveOffload(NfsV42OffloadIntent intent)
+    {
+        if (!CanReceiveOffload ||
+            Interlocked.CompareExchange(ref _offload, intent, null) is not null)
+            throw new NfsException("No negotiated backchannel is available for asynchronous COPY.");
+        if (!CanReceiveOffload)
+        {
+            ReleaseOffload(intent);
+            throw new NfsException("The backchannel retired before asynchronous COPY.");
+        }
+    }
+
+    internal void ReleaseOffload(NfsV42OffloadIntent intent)
+    {
+        Interlocked.CompareExchange(ref _offload, null, intent);
+        intent.Abandon();
     }
 
     internal byte[] HandleRecord(ReadOnlyMemory<byte> record)
     {
+        Volatile.Write(ref _observedCallbackRecord, 1);
         var reader = new XdrReader(record.ToArray());
         var xid = reader.UInt();
         if (reader.UInt() != 0 || reader.UInt() != 2)
@@ -156,11 +181,22 @@ internal sealed class NfsV42Backchannel(uint callbackUser, uint callbackGroup)
                 scheduleRecall = true;
         }
 
+        if (callback is NfsV42OffloadCallback)
+            followUpStatus = NfsV4Status.BadStateId;
         var result = Encode(0, followUpStatus, 0);
         if (result.Length + AcceptedRpcHeaderBytes > active.Limits.MaxResponseSize)
             return Encode(ReplyTooBig, 0, 0);
         if (sequence.CacheThis && result.Length + AcceptedRpcHeaderBytes > active.Limits.MaxResponseSizeCached)
             return Encode(ReplyTooBigToCache, 0, 0);
+
+        // Only the authorized, sequenced, reply-sized callback can reach the
+        // intent. Acknowledgement success and BAD_STATEID have the same size.
+        if (callback is NfsV42OffloadCallback offload)
+        {
+            var disposition = Volatile.Read(ref _offload)?.ObserveCallback(offload);
+            if (disposition is NfsV42OffloadDisposition.Buffered or NfsV42OffloadDisposition.Completed)
+                result = Encode(0, NfsV4Status.Ok, 0);
+        }
 
         _lastSequence = sequence.SequenceId;
         _lastRequest = request;
@@ -172,7 +208,7 @@ internal sealed class NfsV42Backchannel(uint callbackUser, uint callbackGroup)
         byte[] Encode(uint sequenceStatus, uint recallStatus, uint highestSlotId) => callback switch
         {
             NfsV42SlotCallback slot => slot.EncodeReply(sequenceStatus, recallStatus, highestSlotId, 0),
-            NfsV42OffloadCallback offload => offload.EncodeReply(sequenceStatus, NfsV4Status.BadStateId, highestSlotId, 0),
+            NfsV42OffloadCallback copy => copy.EncodeReply(sequenceStatus, recallStatus, highestSlotId, 0),
             NfsV42UnsupportedCallback unsupported => unsupported.EncodeReply(sequenceStatus, highestSlotId, 0),
             _ => throw new NfsException("Unexpected callback result type.")
         };

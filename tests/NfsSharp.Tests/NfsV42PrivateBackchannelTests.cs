@@ -5,7 +5,7 @@ using NfsSharp.Protocol;
 
 namespace NfsSharp.Tests;
 
-public sealed class NfsV42PrivateBackchannelTests
+public sealed partial class NfsV42PrivateBackchannelTests
 {
     private const uint Program = 0x4000_0000;
     private const uint User = 2001;
