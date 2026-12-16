@@ -6,8 +6,13 @@ from xml.etree import ElementTree
 expected = {
     "NfsSharp.Tests.NfsV40IntegrationTests.AuthSysExercisesNamespaceMetadataAndIo",
     "NfsSharp.Tests.NfsV40IntegrationTests.ContinuesByHandleAndMovesBetweenDirectories",
-    "NfsSharp.Tests.NfsV40IntegrationTests.NonRootAuthSysReadsPublicFilesAndCannotChangeOwnerOnlyObjects",
+    "NfsSharp.Tests.NfsV40IntegrationTests.NonRootAuthSysHonorsReadAndWritePermissions",
 }
+suite = sys.argv[2] if len(sys.argv) > 2 else "integration"
+if suite == "kernel-integration":
+    expected.add("NfsSharp.Tests.NfsV40KernelPermissionTests.NonRootCannotCreateInAnOwnerWritableDirectory")
+elif suite != "integration":
+    sys.exit(f"Unknown NFSv4.0 suite: {suite}")
 root = ElementTree.parse(sys.argv[1]).getroot()
 results = root.findall("./{*}Results/{*}UnitTestResult")
 counters = root.find("./{*}ResultSummary/{*}Counters")

@@ -23,7 +23,7 @@ bash tests/integration/nfs-v40/run.sh
 
 The Ganesha CI job runs the same script. It publishes TCP 2049 on loopback, waits for NFSv4 RPC readiness, and writes TRX, counts, package versions and logs under `TestResults/NfsV40Integration/run-*`. It removes the container on exit. A separate Ubuntu 24.04 GitHub-hosted job starts Linux kernel NFS with only v4.0 over loopback TCP and AUTH_SYS, waits for its initial grace period to end, and runs the same tests on its own disposable `/export`. That setup is CI-only and does not run on a local or shared runner.
 
-Both jobs run only `Category=NfsV40Integration` and require all public-client scenarios in a fresh TRX, including the non-root AUTH_SYS permission case. Every result must pass, and the executed count must match. A skipped, missing or empty run fails even if `dotnet test` exits successfully.
+Both jobs require the shared public-client scenarios in a fresh TRX, including non-root AUTH_SYS read and write permissions. The Linux job also requires the filesystem-backed directory creation permission case. The Ganesha MEM fixture is not a production authorization baseline for file creation. Every included result must pass, and the executed count must match; a skipped, missing or empty run fails.
 
 The existing image pins Ganesha 4.3. The override selects minor version 0, AUTH_SYS and numeric owners. This is an operation check, not a grace-period, delegation or recovery test. The ordinary suite runs the scripted wire peer without Docker.
 
