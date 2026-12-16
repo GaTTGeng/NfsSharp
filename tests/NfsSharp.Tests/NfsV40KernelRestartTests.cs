@@ -35,8 +35,7 @@ public sealed class NfsV40KernelRestartTests
             await before.CreateAsync(dir, "data", NfsV4FType.Reg, null, ct);
             Assert.Equal(payload.Length, await before.OpenWriteCloseAsync(dir + "/data", 0, payload,
                 NfsWriteStableHow.FileSync, ct));
-            var fileId = (await before.GetAttributesAsync(dir + "/data", ct)).Fileid;
-            Assert.NotEqual(0UL, fileId);
+            var fileId = await FileIdAsync(before);
 
             await RestartFixtureAsync(ct);
 
@@ -48,7 +47,7 @@ public sealed class NfsV40KernelRestartTests
             Assert.Contains("not established", retired.Message);
 
             await using var after = await NfsV4Client.ConnectAsync("127.0.0.1", 0, options, ct);
-            Assert.Equal(fileId, (await after.GetAttributesAsync(dir + "/data", ct)).Fileid);
+            Assert.Equal(fileId, await FileIdAsync(after));
             Assert.Equal(payload, await after.ReadAsync(dir + "/data", 0, (uint)payload.Length, ct));
         }
         finally
@@ -68,6 +67,15 @@ public sealed class NfsV40KernelRestartTests
                     // A failed restart can leave the disposable server unreachable.
                 }
             }
+        }
+
+        async Task<ulong> FileIdAsync(NfsV4Client client)
+        {
+            var entry = Assert.Single(await client.ReadDirAsync(dir, ct));
+            Assert.Equal("data", entry.Name);
+            var attributes = Assert.IsType<NfsV4Fattr>(entry.Attributes);
+            Assert.True(attributes.HasAttribute(NfsV4Attr.Fileid));
+            return attributes.Fileid;
         }
     }
 
