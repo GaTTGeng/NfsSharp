@@ -1015,7 +1015,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         NfsV42OffloadControlMailbox? controls)
     {
         NfsV41Session.ValidatePrivateAsyncCopyRange(sourceOffset, destinationOffset, count);
-        if (_v41 is not { HasPrivateCopyBackchannel: true } session)
+        if (_v41 is not { HasPrivateOffloadBackchannel: true } session)
             throw new NfsException("Private asynchronous COPY requires a working negotiated backchannel.");
 
         return WithCopyFilesAsync(sourcePath, sourceOffset, destinationPath, destinationOffset, count,
@@ -1038,6 +1038,19 @@ public sealed class NfsV4Client : IAsyncDisposable
             }
             finally { controls.Finish(); }
         }
+    }
+
+    internal Task<ulong> WriteSameV42Async(string path, NfsV42ApplicationDataBlock block,
+        NfsWriteStableHow stability, CancellationToken ct)
+    {
+        if (_v41 is not { HasPrivateOffloadBackchannel: true } session)
+            throw new NfsException("Private WRITE_SAME requires a working negotiated backchannel.");
+        NfsV41Session.ValidatePrivateWriteSame(block, stability);
+        block = block with { Pattern = block.Pattern.ToArray() };
+        var operations = MakeParentLookupOps(path, out var name);
+        operations.Add(MakeOpenOp(name, NfsV4OpenShareAccess.Write, NfsV4OpenShareDeny.None));
+        return WithOpenFileAsync(operations, (put, state) => session.WriteSameWithOffloadAsync(
+            new XdrReader(put.Args!).Opaque(128), new(state, stability, block), ct), ct);
     }
 
     /// <summary>Clone all source bytes to an existing destination file (experimental v4.2).</summary>

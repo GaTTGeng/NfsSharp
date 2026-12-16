@@ -22,19 +22,21 @@ internal sealed partial class NfsV41Session
     private readonly NfsV41ChannelAttributes _fore;
     private readonly NfsV41SingleSlot _slot;
     private readonly NfsV42Backchannel? _backchannel;
+    private readonly bool _pnfsMetadataOnly;
     private readonly SemaphoreSlim _lifetime = new(1, 1);
     private bool _closed;
     private int _callbackPathDown;
 
     internal bool ObservedCallbackNull => _backchannel?.ObservedNull == true;
     internal bool ReportedCallbackPathDown => Volatile.Read(ref _callbackPathDown) != 0;
-    internal bool IsRetired => _slot.IsRetired || Volatile.Read(ref _asyncCopyRetired) != 0;
+    internal bool IsRetired => _slot.IsRetired || Volatile.Read(ref _offloadRetired) != 0 ||
+        Volatile.Read(ref _pnfsFixtureRetired) != 0;
     internal ulong ClientId => _client;
     internal int MaxWritePayload => (int)_fore.MaxRequestSize - 1024;
     internal int MaxResultPayload => (int)_fore.MaxResponseSize - AuthSysEnvelopeAllowance;
 
     private NfsV41Session(IRpcCallClient rpc, uint minorVersion, ulong client, byte[] id,
-        NfsV41ChannelAttributes fore, NfsV42Backchannel? backchannel)
+        NfsV41ChannelAttributes fore, NfsV42Backchannel? backchannel, bool pnfsMetadataOnly)
     {
         _rpc = rpc;
         _minorVersion = minorVersion;
@@ -43,6 +45,7 @@ internal sealed partial class NfsV41Session
         _fore = fore;
         _slot = new NfsV41SingleSlot(id);
         _backchannel = backchannel;
+        _pnfsMetadataOnly = pnfsMetadataOnly;
     }
 
     internal static Task<NfsV41Session> OpenAsync(IRpcCallClient rpc, CancellationToken ct, uint minorVersion = 1,
@@ -53,8 +56,17 @@ internal sealed partial class NfsV41Session
         uint callbackGroup, CancellationToken ct) =>
         OpenCoreAsync(rpc, ct, 2, new NfsV42Backchannel(callbackUser, callbackGroup), negotiateFencing: true);
 
+    /// <summary>
+    /// Internal MDS identity and same-stream backchannel negotiation only.
+    /// General layout and data operations stay gated; only the dedicated loopback test can request a read layout.
+    /// </summary>
+    internal static Task<NfsV41Session> OpenPnfsMetadataOnlyAsync(RpcClient rpc, uint callbackUser,
+        uint callbackGroup, CancellationToken ct) =>
+        OpenCoreAsync(rpc, ct, 2, new NfsV42Backchannel(callbackUser, callbackGroup),
+            negotiateFencing: true, pnfsMetadataOnly: true);
+
     private static async Task<NfsV41Session> OpenCoreAsync(IRpcCallClient rpc, CancellationToken ct,
-        uint minorVersion, NfsV42Backchannel? backchannel, bool negotiateFencing)
+        uint minorVersion, NfsV42Backchannel? backchannel, bool negotiateFencing, bool pnfsMetadataOnly = false)
     {
         ArgumentNullException.ThrowIfNull(rpc);
         if (minorVersion is not (1 or 2))
@@ -64,7 +76,7 @@ internal sealed partial class NfsV41Session
         NfsV41Session? session = null;
         try
         {
-            var (client, sequence) = await ExchangeAsync(rpc, minorVersion, ct, negotiateFencing);
+            var (client, sequence) = await ExchangeAsync(rpc, minorVersion, ct, negotiateFencing, pnfsMetadataOnly);
             var offer = Offer;
             if (backchannel is not null)
             {
@@ -75,7 +87,7 @@ internal sealed partial class NfsV41Session
 
             var created = await CreateAsync(rpc, minorVersion, client, sequence, offer, backchannel, ct);
             var fore = created.Channels.Fore;
-            session = new NfsV41Session(rpc, minorVersion, client, created.Id, fore, backchannel);
+            session = new NfsV41Session(rpc, minorVersion, client, created.Id, fore, backchannel, pnfsMetadataOnly);
             created.Channels.ValidateReplyLimits(offer);
             if (fore.MaxRequests < 1 || fore.MaxOperations < 4 ||
                 fore.MaxRequestSize < 1024 || fore.MaxResponseSize < 1024)
@@ -122,9 +134,14 @@ internal sealed partial class NfsV41Session
         params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations) =>
         CompoundCoreAsync(tag, ct, null, null, null, operations);
 
-    private async Task<NfsV4CompoundResponse> CompoundCoreAsync(string tag, CancellationToken ct,
+    private Task<NfsV4CompoundResponse> CompoundCoreAsync(string tag, CancellationToken ct,
         Action<NfsV41SingleSlot.Request>? beforeDispatch, Action<NfsV4CompoundResponse>? afterReply,
-        Action? checkWhileOwningSlot, params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations)
+        Action? checkWhileOwningSlot, params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations) =>
+        CompoundProfileAsync(tag, ct, beforeDispatch, afterReply, checkWhileOwningSlot, false, operations);
+
+    private async Task<NfsV4CompoundResponse> CompoundProfileAsync(string tag, CancellationToken ct,
+        Action<NfsV41SingleSlot.Request>? beforeDispatch, Action<NfsV4CompoundResponse>? afterReply,
+        Action? checkWhileOwningSlot, bool pnfsReadFixture, params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations)
     {
         ct.ThrowIfCancellationRequested();
         tag = PrepareTag(tag, _minorVersion);
@@ -138,7 +155,8 @@ internal sealed partial class NfsV41Session
         for (var i = 0; i < operations.Length; i++)
         {
             var (op, encode) = operations[i];
-            if (!IsSupportedOperation(op) &&
+            if (!IsSupportedOperation(op) && !(pnfsReadFixture && _pnfsMetadataOnly &&
+                op is (NfsV4Op.Open or NfsV4Op.Close or NfsV4Op.LayoutGet or NfsV4Op.Getdeviceinfo or NfsV4Op.LayoutReturn)) &&
                 !(_minorVersion == 2 && _backchannel is not null && checkWhileOwningSlot is not null &&
                   op is (NfsV4Op.OffloadStatus or NfsV4Op.OffloadCancel)))
                 throw new NfsException($"NFSv4.{_minorVersion} operation {op} is not available in this session.");
@@ -157,7 +175,7 @@ internal sealed partial class NfsV41Session
         await _lifetime.WaitAsync(ct);
         try
         {
-            if (_closed || Volatile.Read(ref _asyncCopyRetired) != 0)
+            if (_closed || Volatile.Read(ref _offloadRetired) != 0 || Volatile.Read(ref _pnfsFixtureRetired) != 0)
                 throw new NfsException($"NFSv4.{_minorVersion} session is closed.");
             ct.ThrowIfCancellationRequested();
             if (checkWhileOwningSlot is not null && _slot.IsRetired)
@@ -225,27 +243,33 @@ internal sealed partial class NfsV41Session
         }
     }
 
-    private bool IsSupportedOperation(NfsV4Op op) =>
-        op is NfsV4Op.PutRootFh or NfsV4Op.Putfh or NfsV4Op.Lookup or
+    private bool IsSupportedOperation(NfsV4Op op) => _pnfsMetadataOnly
+        ? op is NfsV4Op.PutRootFh or NfsV4Op.Putfh or NfsV4Op.Lookup or NfsV4Op.GetFh or
+            NfsV4Op.GetAttr or NfsV4Op.ReadDir or NfsV4Op.SecInfo or NfsV4Op.ReclaimComplete
+        : op is NfsV4Op.PutRootFh or NfsV4Op.Putfh or NfsV4Op.Lookup or
             NfsV4Op.GetFh or NfsV4Op.GetAttr or NfsV4Op.ReadDir or NfsV4Op.SecInfo or
             NfsV4Op.ReclaimComplete or NfsV4Op.Read or NfsV4Op.Create or NfsV4Op.Open or
             NfsV4Op.Write or NfsV4Op.Commit or NfsV4Op.Close or NfsV4Op.Remove or
             NfsV4Op.SaveFh or NfsV4Op.Rename ||
         (_minorVersion == 2 && op is (NfsV4Op.Allocate or NfsV4Op.Deallocate or NfsV4Op.Seek or
             NfsV4Op.ReadPlus or NfsV4Op.IoAdvise or NfsV4Op.Copy or NfsV4Op.Clone or NfsV4Op.Access or NfsV4Op.ReadLink or
-            NfsV4Op.Lock or NfsV4Op.Lockt or NfsV4Op.Locku or NfsV4Op.FreeStateId or NfsV4Op.SetAttr));
+            NfsV4Op.Lock or NfsV4Op.Lockt or NfsV4Op.Locku or NfsV4Op.FreeStateId or NfsV4Op.SetAttr)) ||
+        (_minorVersion == 2 && op == NfsV4Op.WriteSame && _backchannel?.CanReceiveOffload == true);
 
     private static bool NeedsCachedReply(NfsV4Op op) =>
         op is NfsV4Op.ReclaimComplete or NfsV4Op.Create or NfsV4Op.Open or NfsV4Op.Write or
             NfsV4Op.Commit or NfsV4Op.Close or NfsV4Op.Remove or NfsV4Op.Rename or NfsV4Op.Allocate or
             NfsV4Op.Deallocate or NfsV4Op.Copy or NfsV4Op.Clone or
-            NfsV4Op.Lock or NfsV4Op.Locku or NfsV4Op.FreeStateId or NfsV4Op.SetAttr or NfsV4Op.OffloadCancel;
+            NfsV4Op.Lock or NfsV4Op.Locku or NfsV4Op.FreeStateId or NfsV4Op.SetAttr or NfsV4Op.OffloadCancel or NfsV4Op.WriteSame or NfsV4Op.LayoutGet or NfsV4Op.LayoutReturn;
 
     // RFC 8881 §18.35. Use an independent owner and verifier, not a persistent
     // machine identity. Never adopt or tear down a previously confirmed owner.
     private static async Task<(ulong Client, uint Sequence)> ExchangeAsync(
-        IRpcCallClient rpc, uint minorVersion, CancellationToken ct, bool negotiateFencing)
+        IRpcCallClient rpc, uint minorVersion, CancellationToken ct, bool negotiateFencing, bool pnfsMetadataOnly)
     {
+        const uint nonPnfs = 0x0001_0000;
+        const uint metadataServer = 0x0002_0000;
+        const uint dataServer = 0x0004_0000;
         XdrReader reply;
         try
         {
@@ -263,15 +287,16 @@ internal sealed partial class NfsV41Session
         var flags = reply.UInt();
         var protection = reply.UInt();
         const uint confirmed = 0x8000_0000;
-        const uint nonPnfs = 0x0001_0000;
-        const uint metadataServer = 0x0002_0000;
-        const uint dataServer = 0x0004_0000;
         var roles = flags & (nonPnfs | metadataServer | dataServer);
-        // RFC 8881 §13.1: both ordinary and metadata-server roles can serve
-        // metadata directly. Reject data-only and contradictory roles; no layouts are used.
-        var canServeMetadata = roles is nonPnfs or metadataServer or (nonPnfs | dataServer) or (metadataServer | dataServer);
+        // RFC 8881 §13.1 permits MDS and MDS|DS for the pNFS role. This
+        // session never acts in the returned DS role or follows DS addresses.
+        var canServeMetadata = roles is metadataServer or (metadataServer | dataServer) ||
+            (!pnfsMetadataOnly && (roles is nonPnfs or (nonPnfs | dataServer)));
         if ((flags & confirmed) != 0 || !canServeMetadata || protection != 0)
-            throw new NfsException($"EXCHANGE_ID requires a fresh metadata-serving role with SP4_NONE (flags 0x{flags:X}, state protection {protection}).");
+        {
+            var role = pnfsMetadataOnly ? "pNFS metadata server" : "metadata-serving role";
+            throw new NfsException($"EXCHANGE_ID requires a fresh {role} with SP4_NONE (flags 0x{flags:X}, state protection {protection}).");
+        }
         reply.ULong(); // server owner minor ID
         reply.SkipOpaque(1024); // server owner major ID
         reply.SkipOpaque(1024); // server scope
@@ -293,9 +318,9 @@ internal sealed partial class NfsV41Session
         {
             w.FixedBytes(RandomNumberGenerator.GetBytes(8));
             w.Opaque(RandomNumberGenerator.GetBytes(16));
-            const uint useNonPnfs = 0x10000;
             const uint supportsFencedOperations = 0x0004; // RFC 7862 §14.1
-            w.UInt(useNonPnfs | (requestFencing ? supportsFencedOperations : 0));
+            var requestedRole = pnfsMetadataOnly ? metadataServer : nonPnfs;
+            w.UInt(requestedRole | (requestFencing ? supportsFencedOperations : 0));
             w.UInt(0); // SP4_NONE
             w.UInt(0); // no implementation ID
         }, ct);

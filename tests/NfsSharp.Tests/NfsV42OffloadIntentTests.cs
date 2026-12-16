@@ -18,7 +18,7 @@ public sealed class NfsV42OffloadIntentTests
         Assert.Equal(NfsV42OffloadDisposition.Buffered, intent.ObserveCallback(notify));
         Assert.Equal(NfsV42OffloadDisposition.Buffered, intent.ObserveCallback(Notify(early: true)));
         Assert.False(intent.Completion.IsCompleted);
-        Assert.Equal(NfsV42OffloadDisposition.Completed, intent.BindCopyReply(Initiator, State));
+        Assert.Equal(NfsV42OffloadDisposition.Completed, intent.BindInitiatingReply(Initiator, State));
         Assert.Equal(0u, (await intent.Completion).Status);
         Assert.Equal(10UL, (await intent.Completion).Count);
         Assert.Equal(NfsV42OffloadDisposition.Closed, intent.ObserveCallback(notify));
@@ -28,8 +28,8 @@ public sealed class NfsV42OffloadIntentTests
     public async Task LateCallbackNeedsBoundHandleAndStateButNoReferringList()
     {
         var intent = Create();
-        Assert.Equal(NfsV42OffloadDisposition.Bound, intent.BindCopyReply(Initiator, State));
-        Assert.Equal(NfsV42OffloadDisposition.Bound, intent.BindCopyReply(Initiator, State));
+        Assert.Equal(NfsV42OffloadDisposition.Bound, intent.BindInitiatingReply(Initiator, State));
+        Assert.Equal(NfsV42OffloadDisposition.Bound, intent.BindInitiatingReply(Initiator, State));
         var late = Notify(early: false) with { Outcome = new NfsV42OffloadFailure(28, 4) };
         Assert.Equal(NfsV42OffloadDisposition.Completed, intent.ObserveCallback(late));
         Assert.Equal(new NfsV42OffloadCompletion(NfsV42OffloadEnd.Reported, 28, 4), await intent.Completion);
@@ -39,7 +39,7 @@ public sealed class NfsV42OffloadIntentTests
     public async Task ActiveAndTerminalStatusAreDistinct()
     {
         var intent = Create();
-        intent.BindCopyReply(Initiator, State);
+        intent.BindInitiatingReply(Initiator, State);
         Assert.Equal(NfsV42OffloadDisposition.Active, intent.ObserveStatus(Session, Destination, State, new(2, null)));
         Assert.Equal(2UL, intent.LatestActiveCount);
         Assert.False(intent.Completion.IsCompleted);
@@ -55,7 +55,7 @@ public sealed class NfsV42OffloadIntentTests
     public async Task InconsistentStatusAndCallbackCannotConfirmDurableBytes()
     {
         var intent = Create();
-        intent.BindCopyReply(Initiator, State);
+        intent.BindInitiatingReply(Initiator, State);
         Assert.Equal(NfsV42OffloadDisposition.TerminalReported,
             intent.ObserveStatus(Session, Destination, State, new(3, 28)));
         Assert.Equal(NfsV42OffloadDisposition.Rejected, intent.ObserveCallback(Notify(early: false)));
@@ -76,12 +76,12 @@ public sealed class NfsV42OffloadIntentTests
         if (mismatch == "copy-reply")
         {
             intent.ObserveCallback(notify);
-            result = intent.BindCopyReply(Initiator with { SequenceId = 6 }, State);
+            result = intent.BindInitiatingReply(Initiator with { SequenceId = 6 }, State);
         }
         else if (mismatch == "state")
         {
             intent.ObserveCallback(notify);
-            result = intent.BindCopyReply(Initiator, NfsV4StateId.Zero);
+            result = intent.BindInitiatingReply(Initiator, NfsV4StateId.Zero);
         }
         else
         {
@@ -103,7 +103,7 @@ public sealed class NfsV42OffloadIntentTests
     {
         var intent = Create();
         Assert.False(intent.TryBeginCancel());
-        intent.BindCopyReply(Initiator, State);
+        intent.BindInitiatingReply(Initiator, State);
         Assert.True(intent.TryBeginCancel());
         Assert.False(intent.TryBeginCancel());
         Assert.Equal(NfsV42OffloadDisposition.Active, intent.RecordCancelReply(Session, Destination, State, 10004));
@@ -118,7 +118,7 @@ public sealed class NfsV42OffloadIntentTests
     public async Task AcceptedCancelClosesWithNoInventedCount()
     {
         var intent = Create();
-        intent.BindCopyReply(Initiator, State);
+        intent.BindInitiatingReply(Initiator, State);
         Assert.True(intent.TryBeginCancel());
         Assert.Equal(NfsV42OffloadDisposition.Completed, intent.RecordCancelReply(Session, Destination, State, 0));
         Assert.Equal(NfsV42OffloadDisposition.Closed, intent.ObserveCallback(Notify(early: false)));

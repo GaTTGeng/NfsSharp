@@ -178,7 +178,7 @@ public sealed partial class NfsV42PrivateBackchannelTests
         writer.UInt(0); // CALL
         writer.UInt(2); // RPC protocol
         writer.UInt(Program);
-        writer.UInt(4);
+        writer.UInt(1); // RFC 7863 NFS_CB program version
         writer.UInt(procedure);
         writer.UInt(1); // AUTH_SYS
         writer.Opaque(RpcAuthSys.Encode(12, "fixture-peer", User, Group, []));
@@ -194,7 +194,7 @@ public sealed partial class NfsV42PrivateBackchannelTests
     private static async Task<CompoundCall> ReadCompoundCallAsync(Stream stream, uint operation, CancellationToken ct) =>
         ParseCompoundCall(await RpcTransport.ReceiveRecordAsync(stream, ct), operation);
 
-    private static CompoundCall ParseCompoundCall(byte[] record, uint operation)
+    private static CompoundCall ParseCompoundCall(byte[] record, uint operation, uint operationCount = 1)
     {
         var reader = new XdrReader(record);
         var xid = reader.UInt();
@@ -209,7 +209,7 @@ public sealed partial class NfsV42PrivateBackchannelTests
         Assert.Empty(reader.Opaque());
         var tag = reader.Opaque();
         Assert.Equal(2u, reader.UInt());
-        Assert.Equal(1u, reader.UInt());
+        Assert.Equal(operationCount, reader.UInt());
         Assert.Equal(operation, reader.UInt());
         return new(xid, tag, operation, reader);
     }

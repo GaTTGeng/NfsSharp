@@ -241,7 +241,7 @@ public sealed partial class NfsV42PrivateBackchannelTests
         w.UInt(op); w.UInt(status);
     }
 
-    private static byte[] BuildOffloadCallback(uint cbSeq, uint? referredSequence, uint stability)
+    private static byte[] BuildOffloadCallback(uint cbSeq, uint? referredSequence, uint stability, byte[]? state = null, ulong count = 120)
     {
         var w = new XdrWriter();
         w.Opaque([0x63]); w.UInt(2); w.UInt(0); w.UInt(2);
@@ -251,10 +251,10 @@ public sealed partial class NfsV42PrivateBackchannelTests
         {
             w.FixedBytes(SessionId); w.UInt(1); w.UInt(referred); w.UInt(0);
         }
-        w.UInt(15); w.Opaque(DestinationHandle); w.FixedBytes(Offload);
+        w.UInt(15); w.Opaque(DestinationHandle); w.FixedBytes(state ?? Offload);
         w.UInt(0); // NFS4_OK
         w.UInt(0); // no callback ID in terminal write response
-        w.ULong(120); w.UInt(stability); w.FixedBytes(WriteVerifier);
+        w.ULong(count); w.UInt(stability); w.FixedBytes(WriteVerifier);
         return w.ToArray();
     }
 

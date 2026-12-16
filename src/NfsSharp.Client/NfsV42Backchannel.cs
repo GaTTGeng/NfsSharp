@@ -7,7 +7,9 @@ internal sealed class NfsV42Backchannel(uint callbackUser, uint callbackGroup)
 {
     internal const uint ConnectionBackchannel = 0x0002;
     internal const uint Program = 0x4000_0000;
-    internal const uint Version = 4;
+    // RFC 7863 NFS_CB RPC program version, distinct from the NFS protocol
+    // major/minor values. Linux uses this XDR program version on the wire.
+    internal const uint Version = 1;
     internal static readonly NfsV41ChannelAttributes Offer = new(0, 65536, 65536, 4096, 2, 1, null);
 
     private const uint BadSession = 10052;
@@ -34,8 +36,10 @@ internal sealed class NfsV42Backchannel(uint callbackUser, uint callbackGroup)
     private int _recallPending;
     private int _recallFailed;
     private int _observedNull;
+    private int _observedCallbackRecord;
 
     internal bool ObservedNull => Volatile.Read(ref _observedNull) != 0;
+    internal bool ObservedCallbackRecord => Volatile.Read(ref _observedCallbackRecord) != 0;
     internal bool CanReceiveOffload =>
         Volatile.Read(ref _negotiated) is { Limits.MaxOperations: >= 2, Limits.MaxRequests: >= 1 };
 
@@ -68,11 +72,11 @@ internal sealed class NfsV42Backchannel(uint callbackUser, uint callbackGroup)
     {
         if (!CanReceiveOffload ||
             Interlocked.CompareExchange(ref _offload, intent, null) is not null)
-            throw new NfsException("No negotiated backchannel is available for asynchronous COPY.");
+            throw new NfsException("No negotiated backchannel is available for offload.");
         if (!CanReceiveOffload)
         {
             ReleaseOffload(intent);
-            throw new NfsException("The backchannel retired before asynchronous COPY.");
+            throw new NfsException("The backchannel retired before offload.");
         }
     }
 
@@ -84,6 +88,7 @@ internal sealed class NfsV42Backchannel(uint callbackUser, uint callbackGroup)
 
     internal byte[] HandleRecord(ReadOnlyMemory<byte> record)
     {
+        Volatile.Write(ref _observedCallbackRecord, 1);
         var reader = new XdrReader(record.ToArray());
         var xid = reader.UInt();
         if (reader.UInt() != 0 || reader.UInt() != 2)

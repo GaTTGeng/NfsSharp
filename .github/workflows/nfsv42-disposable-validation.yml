@@ -28,6 +28,8 @@ jobs:
       NFS_V42_RESULTS_DIR: TestResults/NfsV42SessionBaseline
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
@@ -98,6 +100,8 @@ jobs:
       NFS_V42_RESULTS_DIR: TestResults/NfsV42XfsReflink
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
@@ -137,6 +141,8 @@ jobs:
       NFS_V42_KRB_RESULTS: TestResults/NfsV42KernelKerberos
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
@@ -155,4 +161,43 @@ jobs:
         with:
           name: nfs-v42-kernel-kerberos-results
           path: TestResults/NfsV42KernelKerberos
+          if-no-files-found: error
+
+  nfs-v42-linux-flex-read:
+    name: Private NFSv4.2 Flex Files read (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NFS_V42_FLEX_RESULTS: TestResults/NfsV42LinuxFlexRead
+      NFSSHARP_NFSV42_BACKEND: linux-flex-read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Start the isolated loopback NFSv4.2 MDS and NFSv3 read-only DS fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$NFS_V42_FLEX_RESULTS"
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v40/setup-kernel.sh v42-flex-read \
+            2>&1 | tee "$NFS_V42_FLEX_RESULTS/setup.log"
+      - name: Read known bytes via the approved DS and return the exact layout
+        run: bash tests/integration/nfs-v42/run-linux-flex-read-tests.sh "$NFS_V42_FLEX_RESULTS"
+      - name: Capture isolated Flex Files fixture evidence
+        if: always()
+        run: |
+          mkdir -p "$NFS_V42_FLEX_RESULTS"
+          uname -a > "$NFS_V42_FLEX_RESULTS/kernel-version.txt"
+          sudo cat /proc/fs/nfsd/versions > "$NFS_V42_FLEX_RESULTS/nfs-versions.txt" 2>&1 || true
+          sudo exportfs -v > "$NFS_V42_FLEX_RESULTS/exports.txt" 2>&1 || true
+          sudo journalctl --no-pager -u nfs-server.service > "$NFS_V42_FLEX_RESULTS/nfs-server.log" 2>&1 || true
+      - name: Upload private Flex Files fixture evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nfs-v42-linux-flex-read-results
+          path: TestResults/NfsV42LinuxFlexRead
           if-no-files-found: error
