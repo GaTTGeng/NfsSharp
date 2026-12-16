@@ -104,6 +104,11 @@ fi
 # Install the fixture configuration before package installation can start nfsd.
 install -d -m 0755 -- "$export_root/export" /etc/exports.d /etc/nfs.conf.d
 printf '%s\n' "NfsSharp disposable Linux kernel NFSv4.$minor fixture" > "$export_root/.nfssharp-fixture"
+if [[ "$profile" == v42-session || "$profile" == v42-reflink ]]; then
+    printf '%s\n' 'read-only access fixture' > "$export_root/export/readonly-access.txt"
+    chmod 0444 -- "$export_root/export/readonly-access.txt"
+    ln -s -- '../absent/literal.txt' "$export_root/export/literal-target"
+fi
 printf '%s\n' "$export_root 127.0.0.1($mode,sync,fsid=0,sec=sys,insecure,no_subtree_check,$squash)" > "$export_config"
 if [[ "$profile" != v40 ]]; then
     # The nfsd pseudo-root and its directories share one filesystem. Keep the

@@ -26,6 +26,23 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
     };
 
     [NfsV42IntegrationFact]
+    public async Task QueriesReadOnlyAccessAndReadsLiteralDanglingSymlink()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        var ct = timeout.Token;
+        await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
+        {
+            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+        }, ct);
+        var query = NfsAccessMode.Read | NfsAccessMode.Modify;
+        var result = await client.AccessAsync("/export/readonly-access.txt", query, ct);
+        Assert.Equal(NfsAccessMode.Read, result.Supported & NfsAccessMode.Read);
+        Assert.Equal(NfsAccessMode.Read, result.Granted);
+        var target = await client.ReadLinkAsync("/export/literal-target", ct);
+        Assert.Equal("../absent/literal.txt"u8.ToArray(), target);
+    }
+
+    [NfsV42IntegrationFact]
     public async Task ReadsMetadataOnMinorTwoAndReleasesTheSession()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
