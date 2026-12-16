@@ -77,7 +77,7 @@ The high-level `NfsClient` remains NFSv3-only. The following evidence covers spe
 | Minor version | Public behavior | Evidence and tracking |
 | --- | --- | --- |
 | [4.0](#supported-nfsv40-profile) | **Supported** for the listed helpers within the TCP/AUTH_SYS profile. Raw COMPOUND remains **Experimental**. | [Scripted peer](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs), [real Ubuntu kernel and Ganesha MEM jobs](../tests/integration/README.md#experimental-nfsv40-fixture), and [kernel service restart](../tests/NfsSharp.Tests/NfsV40KernelRestartTests.cs). [Operation baseline #111](https://github.com/GaTTGeng/NfsSharp/issues/111), [support evidence #114](https://github.com/GaTTGeng/NfsSharp/issues/114). |
-| [4.1](#nfsv41-session-operations) | **Experimental** direct metadata, read, stateful write and selected namespace helpers; raw COMPOUND and advanced features **Gated**. | File and metadata CI on Ganesha MEM and Linux kernel NFS (TCP/AUTH_SYS). [Session setup #92](https://github.com/GaTTGeng/NfsSharp/issues/92), [recovery #112](https://github.com/GaTTGeng/NfsSharp/issues/112). |
+| [4.1](#nfsv41-session-operations) | **Experimental** direct metadata, read, stateful write and selected namespace helpers; raw COMPOUND and advanced features **Gated**. | Linux kernel NFS filesystem and Ganesha MEM protocol smoke CI (TCP/AUTH_SYS). [Session setup #92](https://github.com/GaTTGeng/NfsSharp/issues/92), [recovery #112](https://github.com/GaTTGeng/NfsSharp/issues/112). |
 | [4.2](#nfsv42-advanced-operations) | Unsupported. The five public advanced helpers are **Gated**. | Local rejection and private argument fixtures only. [Per-operation validation #113](https://github.com/GaTTGeng/NfsSharp/issues/113). |
 
 **Implemented** means code exists, not that it can be called or is supported. Internal results do not remove a public gate. The NFSv3 Kerberos tests do not apply to any minor version of NFSv4.
@@ -152,17 +152,17 @@ The client sends one COMPOUND at a time and does not apply NFSv3 retries. A trun
 
 The public experimental path explicitly selects minor 1 with `PortmapPort = 0`. It manages one forechannel slot. A freshly negotiated identity sends RECLAIM_COMPLETE with no state to reclaim before ordinary file use; it never recovers prior state. The public helpers cover metadata, directory listing, reads, stateful `OpenWriteCloseAsync`, guarded file/directory creation, and rename/removal within the export. Raw requests and anonymous `WriteAsync` fail locally. The [protocol model](../src/NfsSharp.Protocol/NfsV4Types.cs) does not expose management of the live session.
 
-The [writable fixture test](../tests/NfsSharp.Tests/NfsV41IntegrationTests.cs) checks new file creation and collision, write/commit/read-back, and file identity across a move and removal on both servers. OPEN requests no delegation, and WRITE/COMMIT/CLOSE use the negotiated session. These are experimental operation checks, not evidence of state reclaim or production authorization parity.
+The [writable fixture tests](../tests/NfsSharp.Tests/NfsV41IntegrationTests.cs) check new file creation and collision, OPEN/WRITE/COMMIT/CLOSE, and file identity across a move and removal. Only Linux kernel NFS checks exact bytes written to a filesystem before and after rename. Ganesha FSAL_MEM returns synthetic READ contents; its routine checks protocol, not stored data, durability, or production access control. OPEN requests no delegation. These tests do not exercise state reclaim.
 
 The [internal metadata batch](../src/NfsSharp.Client/NfsV41MetadataSession.cs) uses a dedicated, already connected stream, not `NfsV4Client`. [Scripted RPC fixtures](../tests/NfsSharp.Tests/NfsV41MetadataSessionTests.cs) check the complete COMPOUND bodies, operation order, setup and slot numbers, a missing name, refusal and cleanup errors. The [server test](../tests/NfsSharp.Tests/NfsV41IntegrationTests.cs) runs on **NFS-Ganesha 4.3 MEM** and **Ubuntu 24.04 Linux kernel NFS**, each minor version 1 only, read-only, loopback TCP 2049, and AUTH_SYS UID/GID 65534. CI requires it to execute on Linux/.NET 10; the earlier Ganesha-only run used .NET 9 and TCP 20491. See the [fixtures and artifacts](../tests/integration/README.md#internal-nfsv41-metadata-fixture).
 
 | Operation | Internal evidence on that server | Limits |
 | --- | --- | --- |
-| EXCHANGE_ID | Fresh client ID, SP4_NONE, non-pNFS | No persistent owner, trunking or migration. |
+| EXCHANGE_ID | Fresh client ID, SP4_NONE and a metadata-serving role | No persistent owner, layouts, trunking or migration. |
 | CREATE_SESSION | Server-supplied setup sequence, 16-byte session ID and [channel fields](#nfsv41-create_session-fields-xdr-only) | One forechannel connection, no RDMA or backchannel binding. |
 | SEQUENCE, PUTROOTFH, LOOKUP, GETATTR | Slot 0, sequence IDs 1–3. Two `/export` directory results with LOOKUP NOENT for `/absent` between them. | Only the file type of a root child. No OPEN, data I/O, locks or recallable state. |
 | DESTROY_SESSION, DESTROY_CLIENTID | Separate successful calls in that order | No retry. Failed cleanup can leave state until expiry. |
-| BIND_CONN_TO_SESSION, RECLAIM_COMPLETE, BACKCHANNEL_CTL and other session features | Public rejection only | No reconnect, restart recovery, callbacks or delegation handling. |
+| BIND_CONN_TO_SESSION, BACKCHANNEL_CTL and other session features | Not used by the public helpers | No transparent reconnect, state recovery, callbacks or delegation handling. RECLAIM_COMPLETE on a new public identity reports that there is no previous state to recover. |
 
 This internal path accepts at most 32 names and has a 15-second batch deadline. After validated setup it attempts cleanup with a separate three-second deadline. It does not tear down an unverified identity. In the absence of a backchannel, Ganesha reported `SEQ4_STATUS_CB_PATH_DOWN`; these metadata operations need no callbacks. Other SEQUENCE status flags stop the batch. This is not evidence for public v4.1 use or for v4.2.
 
@@ -174,7 +174,7 @@ Separate offer checks reject increased sizes or depth and changed backchannel op
 
 #### NFSv4.1 slot policy (local tests only)
 
-The [single-slot policy](../src/NfsSharp.Client/NfsV41SingleSlot.cs) is **not connected to the public client**. It models one forechannel slot per newly negotiated session. [Deterministic tests](../tests/NfsSharp.Tests/NfsV41SingleSlotTests.cs) use synthetic completions, not RPCs. They do not verify a server, transport, authentication mode, session creation, reconnect or exactly-once execution.
+The session used by the public client applies a [single-slot policy](../src/NfsSharp.Client/NfsV41SingleSlot.cs). [Deterministic unit tests](../tests/NfsSharp.Tests/NfsV41SingleSlotTests.cs) use synthetic completions to verify that policy, not RPCs. They do not verify a server, transport, authentication mode, session creation, reconnect or exactly-once execution.
 
 Slot 0 has one owner at a time. Its first sequence ID is 1; a matching successful SEQUENCE advances it modulo 2³², even if a later operation in the COMPOUND failed. See [RFC 8881 §2.10.6.1](https://www.rfc-editor.org/rfc/rfc8881#section-2.10.6.1) and [§18.46](https://www.rfc-editor.org/rfc/rfc8881#section-18.46). The local policy is deliberately conservative:
 

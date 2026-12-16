@@ -436,9 +436,7 @@ jobs:
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v40/setup-kernel.sh v41-metadata \
             2>&1 | tee "$NFS_V41_RESULTS_DIR/setup.log"
       - name: Exercise the v4.1 session and experimental file operations
-        env:
-          NFSSHARP_NFSV41_FILE_UID: '2001'
-        run: bash tests/integration/nfs-v41/run-tests.sh "$NFS_V41_RESULTS_DIR"
+        run: bash tests/integration/nfs-v41/run-tests.sh "$NFS_V41_RESULTS_DIR" linux-kernel
       - name: Capture Linux kernel NFSv4.1 evidence
         if: always()
         run: |

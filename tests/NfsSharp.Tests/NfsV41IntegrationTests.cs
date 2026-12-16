@@ -18,6 +18,7 @@ public sealed class NfsV41IntegrationFactAttribute : FactAttribute
 public sealed class NfsV41IntegrationTests
 {
     [NfsV41IntegrationFact]
+    [Trait("Backend", "Shared")]
     public async Task ReadsMetadataAcrossMissingNameThenReleasesSessionAndClient()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
@@ -39,6 +40,7 @@ public sealed class NfsV41IntegrationTests
     }
 
     [NfsV41IntegrationFact]
+    [Trait("Backend", "Shared")]
     public async Task PublicExperimentalSessionReadsAttributesAndDirectoryWithoutFallingBack()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -64,12 +66,19 @@ public sealed class NfsV41IntegrationTests
     }
 
     [NfsV41IntegrationFact]
-    public async Task PublicExperimentalSessionCreatesWritesMovesAndRemovesAFile()
+    [Trait("Backend", "LinuxKernel")]
+    public Task LinuxFilesystemReadsWrittenBytesBeforeAndAfterRename() =>
+        ExerciseFileOperationsAsync(2001, storesData: true);
+
+    [NfsV41IntegrationFact]
+    [Trait("Backend", "GaneshaMem")]
+    public Task GaneshaMemExercisesWriteAndNamespaceProtocol() =>
+        ExerciseFileOperationsAsync(0, storesData: false);
+
+    private static async Task ExerciseFileOperationsAsync(uint fixtureUid, bool storesData)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(40));
         var ct = deadline.Token;
-        var fixtureUid = uint.Parse(Environment.GetEnvironmentVariable("NFSSHARP_NFSV41_FILE_UID") ?? "0",
-            System.Globalization.CultureInfo.InvariantCulture);
         var options = new NfsClientOptions
         {
             PortmapPort = 0, UsePrivilegedSourcePort = false,
@@ -81,6 +90,7 @@ public sealed class NfsV41IntegrationTests
         var dir = "/writable/" + name;
         var child = dir + "/child";
         var payload = "written through the v4.1 session"u8.ToArray();
+        var expectedRead = storesData ? payload : Enumerable.Repeat((byte)'a', payload.Length).ToArray();
         await client.CreateAsync("/writable", name, NfsV4FType.Dir, NfsSetAttributes.DirectoryDefault, ct);
         try
         {
@@ -92,7 +102,7 @@ public sealed class NfsV41IntegrationTests
 
             Assert.Equal(payload.Length, await client.OpenWriteCloseAsync(dir + "/data", 0, payload,
                 NfsWriteStableHow.FileSync, ct));
-            Assert.Equal(payload, await client.ReadAsync(dir + "/data", 0, (uint)payload.Length, ct));
+            Assert.Equal(expectedRead, await client.ReadAsync(dir + "/data", 0, (uint)payload.Length, ct));
             var before = Assert.Single(await client.ReadDirAsync(dir, ct), entry => entry.Name == "data");
             Assert.True(before.Attributes!.HasAttribute(NfsV4Attr.Fileid));
             var fileId = before.Attributes.Fileid;
@@ -103,7 +113,7 @@ public sealed class NfsV41IntegrationTests
             Assert.Equal("moved", moved.Name);
             Assert.True(moved.Attributes!.HasAttribute(NfsV4Attr.Fileid));
             Assert.Equal(fileId, moved.Attributes.Fileid);
-            Assert.Equal(payload, await client.ReadAsync(child + "/moved", 0, (uint)payload.Length, ct));
+            Assert.Equal(expectedRead, await client.ReadAsync(child + "/moved", 0, (uint)payload.Length, ct));
             var missing = await Assert.ThrowsAsync<NfsException>(() => client.GetAttributesAsync(dir + "/data", ct));
             Assert.True(missing.IsNotFound);
             await client.RemoveAsync(child, "moved", ct);

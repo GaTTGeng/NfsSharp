@@ -12,7 +12,7 @@ case "$profile" in
         ;;
     v41-metadata)
         fixture=v41
-        mode=ro
+        mode=rw
         squash=root_squash
         v40=n
         v41=y
@@ -61,8 +61,9 @@ if [[ "$profile" == v40 ]]; then
 fi
 printf '%s\n' "$export_root 127.0.0.1($mode,sync,fsid=0,sec=sys,insecure,no_subtree_check,$squash)" > "$export_config"
 if [[ "$profile" == v41-metadata ]]; then
+    # The nfsd pseudo-root and its directories share one filesystem. Keep the
+    # metadata directory root-owned, and allow writes only in the fixture user's directory.
     install -d -m 0755 -o 2001 -g 2001 -- "$export_root/writable"
-    printf '%s\n' "$export_root/writable 127.0.0.1(rw,sync,fsid=41,sec=sys,insecure,no_subtree_check,root_squash)" >> "$export_config"
 fi
 cat > "$server_config" <<NFS_CONFIGURATION
 [nfsd]
