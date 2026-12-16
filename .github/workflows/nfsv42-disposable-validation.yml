@@ -1,0 +1,158 @@
+name: NFSv4.2 Disposable Validation
+
+on:
+  push:
+    branches:
+      - validation/nfsv42-disposable
+
+permissions:
+  contents: read
+
+env:
+  CONFIGURATION: Release
+
+jobs:
+  nfs-v42-session-baseline:
+    name: Internal NFSv4.2 session integration (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: linux-kernel
+            name: Linux kernel
+          - id: ganesha-vfs
+            name: Ganesha VFS
+    env:
+      NFS_V42_RESULTS_DIR: TestResults/NfsV42SessionBaseline
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Start the loopback NFSv4.2 kernel fixture
+        if: matrix.id == 'linux-kernel'
+        shell: bash
+        run: |
+          mkdir -p "$NFS_V42_RESULTS_DIR"
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v40/setup-kernel.sh v42-session \
+            2>&1 | tee "$NFS_V42_RESULTS_DIR/setup.log"
+      - name: Start the loopback NFSv4.2 Ganesha fixture
+        if: matrix.id == 'ganesha-vfs'
+        shell: bash
+        run: |
+          mkdir -p "$NFS_V42_RESULTS_DIR"
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v41/setup-ganesha-vfs.sh v42 \
+            2>&1 | tee "$NFS_V42_RESULTS_DIR/setup.log"
+      - name: Verify native v4.2 session and reject minor version 1
+        env:
+          NFSSHARP_NFSV42_BACKEND: ${{ matrix.id }}
+        run: bash tests/integration/nfs-v42/run-tests.sh "$NFS_V42_RESULTS_DIR"
+      - name: Verify private NFSv4.2 backchannel negotiation (Linux kernel only)
+        if: matrix.id == 'linux-kernel'
+        env:
+          NFSSHARP_NFSV42_BACKEND: linux-kernel
+        run: bash tests/integration/nfs-v42/run-linux-backchannel-tests.sh "$NFS_V42_RESULTS_DIR/backchannel"
+      - name: Verify persisted asynchronous COPY through the backchannel (Linux kernel only)
+        if: matrix.id == 'linux-kernel'
+        env:
+          NFSSHARP_NFSV42_BACKEND: linux-kernel
+        run: bash tests/integration/nfs-v42/run-linux-async-copy-tests.sh "$NFS_V42_RESULTS_DIR/async-copy"
+      - name: Record Linux pNFS prerequisites (inventory only)
+        if: always() && matrix.id == 'linux-kernel'
+        env:
+          NFSSHARP_NFSV42_BACKEND: linux-kernel
+        run: bash tests/integration/nfs-v42/report-linux-pnfs-preflight.sh "$NFS_V42_RESULTS_DIR/pnfs-preflight"
+      - name: Capture Linux kernel fixture evidence
+        if: always() && matrix.id == 'linux-kernel'
+        run: |
+          mkdir -p "$NFS_V42_RESULTS_DIR"
+          uname -a > "$NFS_V42_RESULTS_DIR/kernel-version.txt"
+          sudo cat /proc/fs/nfsd/versions > "$NFS_V42_RESULTS_DIR/nfs-versions.txt" 2>&1 || true
+          sudo exportfs -v > "$NFS_V42_RESULTS_DIR/exports.txt" 2>&1 || true
+          sudo journalctl --no-pager -u nfs-server.service > "$NFS_V42_RESULTS_DIR/nfs-server.log" 2>&1 || true
+      - name: Capture Ganesha VFS fixture evidence
+        if: always() && matrix.id == 'ganesha-vfs'
+        run: |
+          mkdir -p "$NFS_V42_RESULTS_DIR"
+          sudo journalctl --no-pager -u nfssharp-v42-vfs.service > "$NFS_V42_RESULTS_DIR/journal.log"
+          if sudo test -f /run/nfssharp-v42-vfs/ganesha.log; then
+            sudo cat /run/nfssharp-v42-vfs/ganesha.log > "$NFS_V42_RESULTS_DIR/ganesha.log"
+          fi
+          cp tests/integration/nfs-v42/ganesha-vfs.conf "$NFS_V42_RESULTS_DIR/ganesha.conf"
+          sudo systemctl stop nfssharp-v42-vfs.service || true
+      - name: Upload NFSv4.2 session evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nfs-v42-session-baseline-${{ matrix.id }}
+          path: TestResults/NfsV42SessionBaseline
+          if-no-files-found: error
+
+  nfs-v42-kernel-reflink-integration:
+    name: NFSv4.2 reflink integration (Linux XFS)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NFS_V42_RESULTS_DIR: TestResults/NfsV42XfsReflink
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Start the private loopback NFSv4.2 XFS fixture
+        shell: bash
+        run: |
+          mkdir -p "$NFS_V42_RESULTS_DIR"
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v40/setup-kernel.sh v42-reflink \
+            2>&1 | tee "$NFS_V42_RESULTS_DIR/setup.log"
+      - name: Verify aligned native clone and independent destination writes
+        run: bash tests/integration/nfs-v42/run-reflink-tests.sh "$NFS_V42_RESULTS_DIR"
+      - name: Capture the XFS fixture evidence
+        if: always()
+        run: |
+          mkdir -p "$NFS_V42_RESULTS_DIR"
+          uname -a > "$NFS_V42_RESULTS_DIR/kernel-version.txt"
+          dpkg-query --show xfsprogs nfs-kernel-server > "$NFS_V42_RESULTS_DIR/package-versions.txt" 2>&1 || true
+          sudo cat /run/nfssharp-v42-reflink/xfs-info > "$NFS_V42_RESULTS_DIR/xfs-info.txt" 2>&1 || true
+          sudo cat /proc/fs/nfsd/versions > "$NFS_V42_RESULTS_DIR/nfs-versions.txt" 2>&1 || true
+          sudo journalctl --no-pager -u nfs-server.service > "$NFS_V42_RESULTS_DIR/nfs-server.log" 2>&1 || true
+      - name: Stop the isolated fixture and release only its verified loop mount
+        if: always()
+        run: sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v42/cleanup-xfs-kernel.sh
+      - name: Upload Linux XFS reflink evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nfs-v42-linux-xfs-reflink
+          path: TestResults/NfsV42XfsReflink
+          if-no-files-found: error
+
+  nfs-v42-kernel-kerberos:
+    name: Internal NFSv4.2 Kerberos integration (Linux kernel)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NFS_V42_KRB_RESULTS: TestResults/NfsV42KernelKerberos
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Start the isolated loopback NFSv4.2 Kerberos fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$NFS_V42_KRB_RESULTS"
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v42-kerberos/setup.sh \
+            2>&1 | tee "$NFS_V42_KRB_RESULTS/setup.log"
+      - name: Verify krb5, krb5i and unauthenticated read denial
+        run: bash tests/integration/nfs-v42-kerberos/run-tests.sh "$NFS_V42_KRB_RESULTS"
+      - name: Upload only test evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nfs-v42-kernel-kerberos-results
+          path: TestResults/NfsV42KernelKerberos
+          if-no-files-found: error
