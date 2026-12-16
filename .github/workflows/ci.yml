@@ -382,6 +382,7 @@ jobs:
             uname -a
             cat /etc/os-release
             dpkg-query --show nfs-kernel-server nfs-common rpcbind
+            findmnt --noheadings --output FSTYPE --target /srv/nfssharp-v40-kernel
           } > "$NFS_V40_RESULTS_DIR/server-version.txt" 2>&1
           sudo cat /proc/fs/nfsd/versions > "$NFS_V40_RESULTS_DIR/nfs-versions.txt" 2>&1
           rpcinfo -n 2049 -t 127.0.0.1 100003 4 > "$NFS_V40_RESULTS_DIR/rpcinfo.txt" 2>&1

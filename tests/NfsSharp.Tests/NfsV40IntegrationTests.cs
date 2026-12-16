@@ -1,5 +1,6 @@
 using NfsSharp.Client;
 using NfsSharp.Protocol;
+using Xunit.Abstractions;
 
 namespace NfsSharp.Tests;
 
@@ -13,7 +14,7 @@ public sealed class NfsV40IntegrationFactAttribute : FactAttribute
 }
 
 [Trait("Category", "NfsV40Integration")]
-public sealed class NfsV40IntegrationTests
+public sealed class NfsV40IntegrationTests(ITestOutputHelper testOutput)
 {
     [NfsV40IntegrationFact]
     public async Task AuthSysExercisesNamespaceMetadataAndIo()
@@ -109,7 +110,15 @@ public sealed class NfsV40IntegrationTests
                 NfsWriteStableHow.FileSync, ct));
 
             var before = await client.ReadDirAsync(dir, ct);
-            Assert.Equal(children.Append("data").Order(), before.Select(item => item.Name).Order());
+            var expected = children.Append("data").Order().ToArray();
+            var actual = before.Select(item => item.Name).Order().ToArray();
+            if (!expected.SequenceEqual(actual))
+            {
+                testOutput.WriteLine("READDIR entry order (name prefix, cookie, file ID):");
+                foreach (var entry in before)
+                    testOutput.WriteLine($"{entry.Name[..Math.Min(4, entry.Name.Length)]}: {entry.Cookie}, {entry.Attributes?.Fileid}");
+            }
+            Assert.Equal(expected, actual);
             var fileId = Assert.Single(before, item => item.Name == "data").Attributes!.Fileid;
             Assert.NotEqual(0UL, fileId);
 
