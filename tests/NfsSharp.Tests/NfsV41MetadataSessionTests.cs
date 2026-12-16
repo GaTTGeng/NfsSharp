@@ -140,6 +140,33 @@ public sealed class NfsV41MetadataSessionTests
     }
 
     [Fact]
+    public async Task ChannelAndOperationRejectionsDoNotConsumeTheFirstSlot()
+    {
+        var peer = new Peer(Register(), Create(), Type(1, "export"), Destroy(), Release());
+        var session = await NfsV41Session.OpenAsync(peer, CancellationToken.None);
+
+        var tooMany = await Assert.ThrowsAsync<NfsException>(() => session.CompoundAsync("too-many", CancellationToken.None,
+            (NfsV4Op.PutRootFh, null), (NfsV4Op.PutRootFh, null), (NfsV4Op.PutRootFh, null), (NfsV4Op.PutRootFh, null)));
+        Assert.Contains("operation limit", tooMany.Message);
+        var unsupported = await Assert.ThrowsAsync<NfsException>(() => session.CompoundAsync("unsupported",
+            CancellationToken.None, (NfsV4Op.Open, null)));
+        Assert.Contains("metadata session", unsupported.Message);
+        Assert.Equal(2, peer.Calls);
+
+        var reply = await session.CompoundAsync("type", CancellationToken.None,
+            (NfsV4Op.PutRootFh, null), (NfsV4Op.Lookup, w => w.Str("export")),
+            (NfsV4Op.GetAttr, w => NfsV4Bitmap.Of(NfsV4Attr.Type).Encode(w)));
+        Assert.Equal(0u, reply.Status);
+        Assert.Equal([NfsV4Op.PutRootFh, NfsV4Op.Lookup, NfsV4Op.GetAttr], reply.Results.Select(r => r.Op));
+        await session.CloseAsync(CancellationToken.None);
+        await session.CloseAsync(CancellationToken.None);
+        var closed = await Assert.ThrowsAsync<NfsException>(() => session.CompoundAsync("closed",
+            CancellationToken.None, (NfsV4Op.PutRootFh, null)));
+        Assert.Contains("closed", closed.Message);
+        peer.Verify();
+    }
+
+    [Fact]
     public async Task DoesNotAdoptAPreviouslyConfirmedIdentity()
     {
         var peer = new Peer(Register(0x80010000));
