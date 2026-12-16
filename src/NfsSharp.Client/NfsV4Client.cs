@@ -52,7 +52,10 @@ public sealed class NfsV4Client : IAsyncDisposable
     }
 
     /// <summary>Connect using AUTH_SYS. Set PortmapPort to zero for direct NFSv4.0 TCP port 2049.</summary>
-    /// <remarks>Only minor version 0 is accepted. Other versions fail locally without a network request or fallback.</remarks>
+    /// <remarks>
+    /// Only minor version 0 is accepted. Other versions fail locally without a network request or fallback.
+    /// A positive <see cref="NfsClientOptions.CommandTimeout"/> bounds the optional portmapper lookup.
+    /// </remarks>
     // ReSharper disable once MemberCanBePrivate.Global
     public static async Task<NfsV4Client> ConnectAsync(
         string server,
@@ -75,7 +78,7 @@ public sealed class NfsV4Client : IAsyncDisposable
 
         // Portmapper is optional; without it NFSv4 conventionally listens on 2049.
         var nfsPort = options.PortmapPort > 0
-            ? await client.DiscoverNfsPortAsync(options, ct)
+            ? await client.DiscoverNfsPortAsync(ct)
             : DefaultNfsPort;
 
         client._nfs = await client.OpenAsync(nfsPort, ct);
@@ -832,21 +835,29 @@ public sealed class NfsV4Client : IAsyncDisposable
     // --- Connection Infrastructure ---
 
     /// <summary>Ask the portmapper for the NFSv4 TCP port; falls back to 2049 when unmapped.</summary>
-    private async Task<int> DiscoverNfsPortAsync(NfsClientOptions options, CancellationToken ct)
+    private async Task<int> DiscoverNfsPortAsync(CancellationToken ct)
     {
-        // Portmap GETPORT runs on its own short-lived connection, not the NFS stream.
-        await using var pm = await OpenAsync(options.PortmapPort, ct);
-        var writer = new XdrWriter();
-        writer.UInt(ProgNfs);
-        writer.UInt(4);
-        writer.UInt(IpprotoTcp);
-        writer.UInt(0);
-        var reader = await CallRawAsync(pm, ProgPortmap, 2, 3, writer.ToArray(), ct);
-        var port = (int)reader.UInt();
-        if (port is < 0 or > 65535)
-            throw new NfsException("Invalid NFSv4 TCP port in GETPORT reply.");
-        // Zero means "not registered"; NFSv4 commonly still listens on the well-known port.
-        return port > 0 ? port : DefaultNfsPort;
+        // One timeout covers the dedicated connection and its GETPORT exchange.
+        using var timeout = CreateCallTimeout(ct, out var token);
+        try
+        {
+            await using var pm = await OpenAsync(_options.PortmapPort, token);
+            var writer = new XdrWriter();
+            writer.UInt(ProgNfs);
+            writer.UInt(4);
+            writer.UInt(IpprotoTcp);
+            writer.UInt(0);
+            var reader = await CallRawAsync(pm, ProgPortmap, 2, 3, writer.ToArray(), token);
+            var port = (int)reader.UInt();
+            if (port is < 0 or > 65535)
+                throw new NfsException("Invalid NFSv4 TCP port in GETPORT reply.");
+            // Zero means "not registered"; NFSv4 commonly still listens on the well-known port.
+            return port > 0 ? port : DefaultNfsPort;
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested && timeout?.IsCancellationRequested == true)
+        {
+            throw new NfsException($"NFSv4 portmapper GETPORT timed out after {_options.CommandTimeout}.", ex);
+        }
     }
 
     /// <summary>One raw RPC call on an arbitrary connection (used for portmap lookups, not NFS COMPOUND).</summary>
