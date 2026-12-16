@@ -372,7 +372,7 @@ jobs:
           sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v40/setup-kernel.sh \
             2>&1 | tee "$NFS_V40_RESULTS_DIR/setup.log"
       - name: Run and verify NFSv4.0 integration tests
-        run: bash tests/integration/nfs-v40/run-tests.sh "$NFS_V40_RESULTS_DIR"
+        run: bash tests/integration/nfs-v40/run-tests.sh "$NFS_V40_RESULTS_DIR" kernel-integration
       - name: Capture Linux kernel NFSv4.0 evidence
         if: always()
         run: |
