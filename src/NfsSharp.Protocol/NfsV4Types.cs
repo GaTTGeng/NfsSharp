@@ -485,13 +485,15 @@ public sealed class NfsV4CompoundResponse
                 Status = status,
                 // SETATTR is a struct, not a success-only union. Its result can report a
                 // partially applied attribute bitmap even when the operation fails.
-                Data = (op is NfsV4Op.Lock or NfsV4Op.Lockt) && status == NfsV4Status.Denied
-                    ? CaptureLockDenied(reader)
-                    : op == NfsV4Op.Copy && status == NfsV4Status.OffloadNoReqs
-                    ? CaptureCopyRequirements(reader)
-                    : status == NfsV4Status.Ok || op == NfsV4Op.SetAttr
-                        ? CaptureOperationResult(op, reader, last, expected is not null)
-                        : null
+                Data = (op, status) switch
+                {
+                    (NfsV4Op.Lock or NfsV4Op.Lockt, NfsV4Status.Denied) => CaptureLockDenied(reader),
+                    (NfsV4Op.Copy, NfsV4Status.OffloadNoReqs) => CaptureCopyRequirements(reader),
+                    _ when NfsPnfsMetadataWire.HasErrorPayload(op, status) => CapturePnfsResult(op, status, reader),
+                    _ when status == NfsV4Status.Ok || op == NfsV4Op.SetAttr =>
+                        CaptureOperationResult(op, reader, last, expected is not null),
+                    _ => null
+                }
             });
         }
 
@@ -584,6 +586,12 @@ public sealed class NfsV4CompoundResponse
                     break;
                 case NfsV4Op.IoAdvise when requestKnown:
                     CaptureBitmap(writer, reader);
+                    break;
+                case NfsV4Op.Getdeviceinfo or NfsV4Op.LayoutGet or NfsV4Op.LayoutReturn or NfsV4Op.LayoutCommit:
+                    NfsPnfsMetadataWire.CaptureResult(op, NfsV4Status.Ok, reader, writer);
+                    break;
+                case NfsV4Op.LayoutError:
+                case NfsV4Op.LayoutStats:
                     break;
                 default:
                     // The standalone decoder can preserve opaque data only for the last result.
@@ -776,6 +784,13 @@ public sealed class NfsV4CompoundResponse
 
     private static void CaptureCopyResult(XdrWriter writer, XdrReader reader) =>
         NfsV42CopyResult.Decode(reader).Encode(writer);
+
+    private static XdrReader CapturePnfsResult(NfsV4Op operation, uint status, XdrReader reader)
+    {
+        var writer = new XdrWriter();
+        NfsPnfsMetadataWire.CaptureResult(operation, status, reader, writer);
+        return new XdrReader(writer.ToArray());
+    }
 
     private static XdrReader CaptureCopyRequirements(XdrReader reader)
     {
