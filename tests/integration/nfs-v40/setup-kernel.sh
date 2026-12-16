@@ -1,14 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly export_root=/srv/nfssharp-v40-kernel
-readonly export_config=/etc/exports.d/nfssharp-v40.exports
-readonly server_config=/etc/nfs.conf.d/nfssharp-v40.conf
+readonly profile=${1:-v40}
+case "$profile" in
+    v40)
+        fixture=v40
+        mode=rw
+        squash=no_root_squash
+        v40=y
+        v41=n
+        ;;
+    v41-metadata)
+        fixture=v41
+        mode=ro
+        squash=root_squash
+        v40=n
+        v41=y
+        ;;
+    *)
+        echo "Unknown kernel NFS fixture: $profile" >&2
+        exit 1
+        ;;
+esac
+
+readonly export_root="/srv/nfssharp-$fixture-kernel"
+readonly export_config="/etc/exports.d/nfssharp-$fixture.exports"
+readonly server_config="/etc/nfs.conf.d/nfssharp-$fixture.conf"
 readonly ubuntu_sources=/etc/apt/sources.list.d/ubuntu.sources
 
 # This fixture installs packages and starts the host nfsd. Never run it on a shared runner.
 if [[ "${GITHUB_ACTIONS:-}" != true || "${RUNNER_ENVIRONMENT:-}" != github-hosted || "$EUID" != 0 ]]; then
-    echo "The Linux kernel NFSv4.0 fixture needs a fresh GitHub-hosted runner and root." >&2
+    echo "The Linux kernel NFS fixture needs a fresh GitHub-hosted runner and root." >&2
     exit 1
 fi
 for path in "$export_root" "$export_config" "$server_config"; do
@@ -34,9 +56,11 @@ apt_ubuntu() {
 
 # Install the fixture configuration before package installation can start nfsd.
 install -d -m 0755 -- "$export_root/export" /etc/exports.d /etc/nfs.conf.d
-printf '%s\n' 'NfsSharp disposable Linux kernel NFSv4.0 fixture' > "$export_root/.nfssharp-fixture"
-printf '%s\n' "$export_root 127.0.0.1(rw,sync,fsid=0,sec=sys,insecure,no_subtree_check,no_root_squash)" > "$export_config"
-cat > "$server_config" <<'NFS_CONFIGURATION'
+if [[ "$profile" == v40 ]]; then
+    printf '%s\n' 'NfsSharp disposable Linux kernel NFSv4.0 fixture' > "$export_root/.nfssharp-fixture"
+fi
+printf '%s\n' "$export_root 127.0.0.1($mode,sync,fsid=0,sec=sys,insecure,no_subtree_check,$squash)" > "$export_config"
+cat > "$server_config" <<NFS_CONFIGURATION
 [nfsd]
 host = 127.0.0.1
 port = 2049
@@ -45,8 +69,8 @@ udp = n
 vers2 = n
 vers3 = n
 vers4 = y
-vers4.0 = y
-vers4.1 = n
+vers4.0 = $v40
+vers4.1 = $v41
 vers4.2 = n
 grace-time = 10
 NFS_CONFIGURATION
@@ -56,4 +80,4 @@ apt_ubuntu install --yes --no-install-recommends nfs-kernel-server rpcbind
 exportfs -ra
 systemctl restart nfs-server.service
 
-bash "$(dirname "$0")/wait-kernel-ready.sh"
+bash "$(dirname "$0")/wait-kernel-ready.sh" "$profile"

@@ -175,6 +175,30 @@ public sealed class NfsV41MetadataSessionTests
         peer.Verify();
     }
 
+    [Theory]
+    [InlineData(0x20001u)]
+    [InlineData(0x60000u)]
+    [InlineData(0x50000u)]
+    public async Task OrdinaryMetadataDoesNotRequireLayoutsEvenWhenAdvertised(uint roles)
+    {
+        var peer = new Peer(Register(roles), Create(), Type(1, "export"), Destroy(), Release());
+        var entries = await NfsV41MetadataSession.ReadTypesAsync(peer, ["export"], CancellationToken.None);
+        Assert.Equal(NfsV4FType.Dir, Assert.Single(entries).Type);
+        peer.Verify();
+    }
+
+    [Theory]
+    [InlineData(0x40000u)]
+    [InlineData(0x30000u)]
+    public async Task UnsupportedRolesAreRejectedBeforeCreatingASession(uint roles)
+    {
+        var peer = new Peer(Register(roles));
+        var error = await Assert.ThrowsAsync<NfsException>(() =>
+            NfsV41MetadataSession.ReadTypesAsync(peer, ["export"], CancellationToken.None));
+        Assert.Contains("metadata-serving role", error.Message);
+        peer.Verify();
+    }
+
     [Fact]
     public async Task RefusedCreationDoesNotStartASequence()
     {

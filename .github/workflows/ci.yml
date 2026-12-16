@@ -417,3 +417,45 @@ jobs:
           name: nfs-v41-metadata-integration-results
           path: TestResults/NfsV41MetadataIntegration
           if-no-files-found: error
+
+  nfs-v41-kernel-metadata-integration:
+    name: Internal NFSv4.1 metadata integration (Linux kernel)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NFS_V41_RESULTS_DIR: TestResults/NfsV41KernelMetadataIntegration
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Start the read-only loopback NFSv4.1 fixture
+        shell: bash
+        run: |
+          mkdir -p "$NFS_V41_RESULTS_DIR"
+          sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash tests/integration/nfs-v40/setup-kernel.sh v41-metadata \
+            2>&1 | tee "$NFS_V41_RESULTS_DIR/setup.log"
+      - name: Exercise the internal v4.1 metadata session
+        run: bash tests/integration/nfs-v41/run-tests.sh "$NFS_V41_RESULTS_DIR"
+      - name: Capture Linux kernel NFSv4.1 evidence
+        if: always()
+        run: |
+          set +e
+          mkdir -p "$NFS_V41_RESULTS_DIR"
+          {
+            uname -a
+            cat /etc/os-release
+            dpkg-query --show nfs-kernel-server nfs-common rpcbind
+          } > "$NFS_V41_RESULTS_DIR/server-version.txt" 2>&1
+          sudo cat /proc/fs/nfsd/versions > "$NFS_V41_RESULTS_DIR/nfs-versions.txt" 2>&1
+          rpcinfo -n 2049 -t 127.0.0.1 100003 4 > "$NFS_V41_RESULTS_DIR/rpcinfo.txt" 2>&1
+          sudo exportfs -v > "$NFS_V41_RESULTS_DIR/exports.txt" 2>&1
+          sudo journalctl --no-pager -u nfs-server.service > "$NFS_V41_RESULTS_DIR/nfs-server.log" 2>&1
+          exit 0
+      - name: Upload Linux kernel NFSv4.1 metadata evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: nfs-v41-kernel-metadata-integration-results
+          path: TestResults/NfsV41KernelMetadataIntegration
+          if-no-files-found: error

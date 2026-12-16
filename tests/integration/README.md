@@ -33,7 +33,7 @@ The second scenario uses a 1,024-byte READDIR limit and enough names to require 
 
 ## Internal NFSv4.1 metadata fixture
 
-This is **not** a public client connection test. The opt-in test uses a separate, read-only Ganesha 4.3 MEM export and an existing RPC stream on loopback TCP 20491. Reserve that port on a dedicated Linux host. Never point the test at an existing export. The v4.0 fixture is not interchangeable.
+This is **not** a public client connection test. The opt-in test uses a separate, read-only v4.1-only fixture and an existing RPC stream on loopback TCP 2049. Reserve that port on a dedicated Linux host. Never point the test at an existing export or run it against the v4.0 fixture.
 
 From the repository root with Docker, Python 3 and the .NET 10 SDK:
 
@@ -43,7 +43,7 @@ bash tests/integration/nfs-v41/run.sh
 
 Only minor version 1 is enabled. AUTH_SYS uses UID/GID 65534 on an unprivileged source port. The test checks a single session, directory types before and after one missing name, then session and client ID cleanup. It never creates or modifies files. The [evidence matrix](../../docs/nfs-compatibility.md#nfsv41-session-operations) separates these results from local slot tests and the public gate.
 
-The CI job runs the same script on .NET 10. It fails on a skipped, missing or duplicated result, and uploads fresh TRX, counts, versions and server logs as `nfs-v41-metadata-integration-results`.
+The Ganesha MEM CI job runs the same script on .NET 10. A separate disposable GitHub-hosted Ubuntu 24.04 job starts Linux kernel NFS with only minor version 1 and runs the same read-only scenario. Each job fails on a skipped, missing or duplicated result and uploads the TRX, counts, server/version evidence and logs. The older .NET 9 Ganesha run used TCP 20491.
 
 ## Kerberos integration fixture
 

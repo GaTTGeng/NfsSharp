@@ -160,8 +160,17 @@ internal sealed class NfsV41Session
         var client = reply.ULong();
         var sequence = reply.UInt();
         var flags = reply.UInt();
-        if ((flags & 0x80000000) != 0 || (flags & 0x70000) != 0x10000 || reply.UInt() != 0)
-            throw new NfsException("EXCHANGE_ID requires a fresh non-pNFS client with SP4_NONE.");
+        var protection = reply.UInt();
+        const uint confirmed = 0x8000_0000;
+        const uint nonPnfs = 0x0001_0000;
+        const uint metadataServer = 0x0002_0000;
+        const uint dataServer = 0x0004_0000;
+        var roles = flags & (nonPnfs | metadataServer | dataServer);
+        // RFC 8881 §13.1: both ordinary and metadata-server roles can serve
+        // metadata directly. Reject data-only and contradictory roles; no layouts are used.
+        var canServeMetadata = roles is nonPnfs or metadataServer or (nonPnfs | dataServer) or (metadataServer | dataServer);
+        if ((flags & confirmed) != 0 || !canServeMetadata || protection != 0)
+            throw new NfsException($"EXCHANGE_ID requires a fresh metadata-serving role with SP4_NONE (flags 0x{flags:X}, state protection {protection}).");
         reply.ULong(); // server owner minor ID
         reply.SkipOpaque(1024); // server owner major ID
         reply.SkipOpaque(1024); // server scope
