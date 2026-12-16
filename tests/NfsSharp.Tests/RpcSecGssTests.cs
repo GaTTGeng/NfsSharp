@@ -366,18 +366,21 @@ public class RpcSecGssTests
     }
 
     [Theory]
-    [InlineData(3u)]
-    [InlineData(4u)]
-    public async Task DestroyAsync_SendsAuthenticatedDestroyBeforeDisposingMechanism(uint version)
+    [InlineData(3u, RpcSecGssService.None)]
+    [InlineData(4u, RpcSecGssService.None)]
+    [InlineData(4u, RpcSecGssService.Integrity)]
+    [InlineData(4u, RpcSecGssService.Privacy)]
+    public async Task DestroyAsync_SendsAuthenticatedDestroyBeforeDisposingMechanism(
+        uint version, RpcSecGssService service)
     {
         var mechanism = new FakeGssMechanism();
         var options = new NfsClientOptions
         {
             GssMechanism = mechanism,
-            GssService = RpcSecGssService.None,
+            GssService = service,
             MaxRetries = 0,
         };
-        var session = CreateEstablishedSession(mechanism, RpcSecGssService.None, version);
+        var session = CreateEstablishedSession(mechanism, service, version);
         var reply = new XdrWriter();
         reply.UInt(1); // XID
         reply.UInt(1); // REPLY
@@ -408,6 +411,17 @@ public class RpcSecGssTests
         Assert.NotEmpty(frame.Opaque());
         Assert.Empty(frame.ReadRemainingBytes());
         Assert.True(mechanism.Disposed);
+    }
+
+    [Theory]
+    [InlineData(RpcSecGssService.Integrity)]
+    [InlineData(RpcSecGssService.Privacy)]
+    public void V42OrdinaryNullAndCompoundKeepTheEstablishedSecurityService(RpcSecGssService service)
+    {
+        using var mechanism = new FakeGssMechanism();
+        var session = CreateEstablishedSession(mechanism, service, 4);
+        Assert.Equal(service, session.BeginDataCall(1, 100003, 4, 0).Service);
+        Assert.Equal(service, session.BeginDataCall(2, 100003, 4, 1).Service);
     }
 
     [Fact]
