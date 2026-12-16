@@ -26,6 +26,7 @@ internal sealed class NfsV42OffloadIntent
     private readonly byte[] _destination;
     private readonly uint _slot, _sequence;
     private readonly ulong _requested;
+    private readonly NfsV4StateId? _expectedState;
     private readonly object _gate = new();
     private readonly TaskCompletionSource<NfsV42OffloadCompletion> _completion =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -37,7 +38,7 @@ internal sealed class NfsV42OffloadIntent
     private uint? _terminalStatus;
 
     internal NfsV42OffloadIntent(NfsV42OffloadInitiator start, ReadOnlySpan<byte> destination,
-        ulong requested, ulong maximumRequested)
+        ulong requested, ulong maximumRequested, NfsV4StateId? expectedState = null)
     {
         if (start.SessionId.Length != 16 || destination.Length is < 1 or > 128)
             throw new ArgumentException("Expected a session ID and destination filehandle.");
@@ -48,6 +49,7 @@ internal sealed class NfsV42OffloadIntent
         _slot = start.SlotId;
         _sequence = start.SequenceId;
         _requested = requested;
+        _expectedState = expectedState is null ? null : new(expectedState.Data);
     }
 
     internal Task<NfsV42OffloadCompletion> Completion => _completion.Task;
@@ -56,18 +58,31 @@ internal sealed class NfsV42OffloadIntent
         get { lock (_gate) return _early is not null; }
     }
 
+    // A verified synchronous response or definite rejection must not coexist
+    // with an observed callback for the same initiating COMPOUND.
+    internal bool FinishWithoutCallback()
+    {
+        lock (_gate)
+        {
+            if (_completion.Task.IsCompleted || _early is not null) return false;
+            Close(new(NfsV42OffloadEnd.Abandoned, null, null));
+            return true;
+        }
+    }
+
     internal ulong? LatestActiveCount
     {
         get { lock (_gate) return _latestActiveCount; }
     }
 
-    internal NfsV42OffloadDisposition BindCopyReply(
+    internal NfsV42OffloadDisposition BindInitiatingReply(
         NfsV42OffloadInitiator reply, NfsV4StateId stateId)
     {
         lock (_gate)
         {
             if (_completion.Task.IsCompleted) return NfsV42OffloadDisposition.Closed;
-            if (!SameSession(reply.SessionId) || reply.SlotId != _slot || reply.SequenceId != _sequence)
+            if (!SameSession(reply.SessionId) || reply.SlotId != _slot || reply.SequenceId != _sequence ||
+                (_expectedState is not null && !SameState(_expectedState, stateId)))
                 return Reject();
             if (_bound is not null)
                 return SameState(_bound, stateId) ? NfsV42OffloadDisposition.Bound : Reject();
@@ -84,7 +99,8 @@ internal sealed class NfsV42OffloadIntent
         {
             if (_completion.Task.IsCompleted) return NfsV42OffloadDisposition.Closed;
             if (!SameSession(callback.Sequence.SessionId) || !SameDestination(callback.FileHandle) ||
-                !TryGetCount(callback.Outcome, out var count) || count > _requested)
+                !TryGetCount(callback.Outcome, out var count) || count > _requested ||
+                (_expectedState is not null && !SameState(_expectedState, callback.StateId)))
                 return Reject();
 
             if (_bound is not null)

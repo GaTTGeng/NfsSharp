@@ -91,7 +91,7 @@ internal sealed partial class NfsV41Session
             CompoundCoreAsync(op == NfsV4Op.OffloadStatus ? "private-offload-status" : "private-offload-cancel",
                 ct, null, report, () =>
                 {
-                    if (!HasPrivateCopyBackchannel || !claim())
+                    if (!HasPrivateOffloadBackchannel || !claim())
                         throw new OffloadControlUnavailableException();
                 }, (NfsV4Op.Putfh, w => w.Opaque(destination)),
                 (op, w => NfsV42OffloadWire.EncodeStatusOrCancelArgs(w, state)));

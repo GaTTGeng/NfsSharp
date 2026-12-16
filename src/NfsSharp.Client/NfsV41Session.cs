@@ -28,7 +28,7 @@ internal sealed partial class NfsV41Session
 
     internal bool ObservedCallbackNull => _backchannel?.ObservedNull == true;
     internal bool ReportedCallbackPathDown => Volatile.Read(ref _callbackPathDown) != 0;
-    internal bool IsRetired => _slot.IsRetired || Volatile.Read(ref _asyncCopyRetired) != 0;
+    internal bool IsRetired => _slot.IsRetired || Volatile.Read(ref _offloadRetired) != 0;
     internal ulong ClientId => _client;
     internal int MaxWritePayload => (int)_fore.MaxRequestSize - 1024;
     internal int MaxResultPayload => (int)_fore.MaxResponseSize - AuthSysEnvelopeAllowance;
@@ -157,7 +157,7 @@ internal sealed partial class NfsV41Session
         await _lifetime.WaitAsync(ct);
         try
         {
-            if (_closed || Volatile.Read(ref _asyncCopyRetired) != 0)
+            if (_closed || Volatile.Read(ref _offloadRetired) != 0)
                 throw new NfsException($"NFSv4.{_minorVersion} session is closed.");
             ct.ThrowIfCancellationRequested();
             if (checkWhileOwningSlot is not null && _slot.IsRetired)
@@ -233,13 +233,14 @@ internal sealed partial class NfsV41Session
             NfsV4Op.SaveFh or NfsV4Op.Rename ||
         (_minorVersion == 2 && op is (NfsV4Op.Allocate or NfsV4Op.Deallocate or NfsV4Op.Seek or
             NfsV4Op.ReadPlus or NfsV4Op.IoAdvise or NfsV4Op.Copy or NfsV4Op.Clone or NfsV4Op.Access or NfsV4Op.ReadLink or
-            NfsV4Op.Lock or NfsV4Op.Lockt or NfsV4Op.Locku or NfsV4Op.FreeStateId or NfsV4Op.SetAttr));
+            NfsV4Op.Lock or NfsV4Op.Lockt or NfsV4Op.Locku or NfsV4Op.FreeStateId or NfsV4Op.SetAttr)) ||
+        (_minorVersion == 2 && op == NfsV4Op.WriteSame && _backchannel?.CanReceiveOffload == true);
 
     private static bool NeedsCachedReply(NfsV4Op op) =>
         op is NfsV4Op.ReclaimComplete or NfsV4Op.Create or NfsV4Op.Open or NfsV4Op.Write or
             NfsV4Op.Commit or NfsV4Op.Close or NfsV4Op.Remove or NfsV4Op.Rename or NfsV4Op.Allocate or
             NfsV4Op.Deallocate or NfsV4Op.Copy or NfsV4Op.Clone or
-            NfsV4Op.Lock or NfsV4Op.Locku or NfsV4Op.FreeStateId or NfsV4Op.SetAttr or NfsV4Op.OffloadCancel;
+            NfsV4Op.Lock or NfsV4Op.Locku or NfsV4Op.FreeStateId or NfsV4Op.SetAttr or NfsV4Op.OffloadCancel or NfsV4Op.WriteSame;
 
     // RFC 8881 §18.35. Use an independent owner and verifier, not a persistent
     // machine identity. Never adopt or tear down a previously confirmed owner.
