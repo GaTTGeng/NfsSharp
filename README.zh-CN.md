@@ -8,13 +8,13 @@
 
 NfsSharp 是一个面向 .NET 的托管 NFS 客户端 SDK。它提供异步 API，可用于发现导出目录、挂载导出、浏览目录、读写文件、管理链接和属性，以及查询文件系统能力，无需调用本机 NFS 命令行工具。
 
-高层 `NfsClient` 当前支持基于 TCP 的 NFSv3。`NfsV4Client` 仅提供实验性的 NFSv4.0 COMPOUND 操作。指定 NFSv4.1 或 NFSv4.2 时，客户端会在连接前报错，不会自动降级到 v4.0。
+高层 `NfsClient` 支持基于 TCP 的 NFSv3。下一版本将正式支持 `NfsV4Client` 的[指定 NFSv4.0 操作](docs/nfs-compatibility.md#supported-nfsv40-profile)，连接限定为 TCP 和 AUTH_SYS；已发布的 1.5.0 包中 v4.0 仍是实验功能。公共客户端会在连接前拒绝 v4.1 和 v4.2，不自动降级。
 
 ## NuGet 包
 
 | 包 | 用途 |
 | --- | --- |
-| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | 高层 NFSv3 客户端，以及实验性的直接 NFSv4.0 COMPOUND API。 |
+| [`NfsSharp.Client`](https://www.nuget.org/packages/NfsSharp.Client) | 高层 NFSv3 客户端，以及文档所列的 NFSv4.0 TCP/AUTH_SYS 直连 API。 |
 | [`NfsSharp.Protocol`](https://www.nuget.org/packages/NfsSharp.Protocol) | XDR 基础类型、NFSv3/NFSv4 模型、状态码和 RPCSEC_GSS 抽象。 |
 
 大多数应用只需要安装 `NfsSharp.Client`，它会传递引用 `NfsSharp.Protocol`。
@@ -24,10 +24,9 @@ NfsSharp 是一个面向 .NET 的托管 NFS 客户端 SDK。它提供异步 API�
 ## 环境要求
 
 - 两个包均仅面向 .NET 10（`net10.0`）。仍以 .NET 8 或 9 为目标的应用可继续使用 1.5.0，迁移到 .NET 10 后再升级。
-- 可通过 TCP 访问的 NFSv3 服务端。
-- 能访问 portmapper/rpcbind、mountd 和 NFS 服务。
+- NFSv3 需要通过 TCP 访问 NFS、portmapper/rpcbind 和 mountd。v4.0 支持范围直接连接服务端的 TCP 2049，从 v4 逻辑根目录访问文件，不需要 mountd 或 rpcbind。
 - 服务端允许配置的 AUTH_SYS 用户身份访问。
-- 部分服务端要求客户端使用特权源端口。该选项默认开启，进程可能需要更高权限。
+- 部分 NFSv3 服务端要求客户端使用特权源端口。v4.0 的验证范围是非特权源端口及允许该方式访问的导出。
 
 当前包不面向 .NET Standard，因此不支持 .NET Framework。
 
@@ -77,6 +76,8 @@ await client.UnMountDeviceAsync();
 
 ## 已支持能力
 
+下列能力属于 NFSv3。使用 v4.0 请参阅[直连示例](docs/getting-started.md#use-the-direct-nfsv40-client)及[逐操作支持表](docs/nfs-compatibility.md#nfsv40-client-coverage)。
+
 - 导出目录发现、挂载和卸载。
 - 路径查询和属性查询。
 - READDIR 和 READDIRPLUS 目录读取。
@@ -87,15 +88,15 @@ await client.UnMountDeviceAsync();
 - ACCESS、READLINK、COMMIT、FSSTAT、FSINFO 和 PATHCONF。
 - 重试、超时、Socket 参数、目录缓存、日志和 AUTH_SYS 身份配置。
 - RPCSEC_GSS 协商/扩展钩子、上下文与数据回复 verifier 的 fail-closed 校验，以及完整性/隐私服务的受保护正文校验。`WithKerberos` 为每个已挂载会话创建并释放独立机制；当前使用 Linux MIT GSSAPI 机制（`libgssapi_krb5.so.2`）和进程凭据缓存，暂不支持显式凭据及其他平台。`NoOpGssMechanism` 仅用于协议测试夹具，且客户端配置会拒绝它。[Kerberos 测试夹具](tests/integration/README.md#kerberos-integration-fixture)已在 Linux 上同时针对 NFS-Ganesha 4.3 和 Ubuntu 24.04 Linux 内核 NFS（`nfs-kernel-server` + `gssproxy`）验证了上下文生命周期、并发调用、数据读写、权限隔离与导出策略、verifier/正文篡改检测、票据过期切换、服务 keytab 重新密钥协商、凭据缓存销毁及服务端重启/上下文重置；非 Linux 平台、显式凭据及透明上下文刷新仍不支持/未验证。
-- 通过 `NfsV4Client` 提供实验性的 NFSv4.0 COMPOUND 操作（次版本号为 `0`）。
 
 ## 当前范围
 
 - 基于 TCP 的 NFSv3 是当前主要支持的协议，也是高层 facade 唯一暴露的协议。
 - 尚未实现 NFSv2。
-- [NFSv4 次版本支持矩阵](docs/nfs-compatibility.md#nfsv4-boundary)列出了实验性 v4.0 在 NFS-Ganesha 4.3 和 6.5 MEM（TCP/AUTH_SYS）上的实测结果。v4.1 仅在 Ganesha 4.3 上验证了内部只读元数据查询。公共客户端仍禁用 v4.1 和 v4.2。客户端不支持锁、回调和租约恢复。`CompoundAsync` 在发送请求前会拒绝非零次版本号及无法解码结果的 v4.0 操作。
+- v4.0 只正式支持文档列出的 TCP/AUTH_SYS 直连操作。CI 验证 Ubuntu 24.04 内核 NFS 和 Ganesha 4.3 MEM 协议夹具；MEM 不代表生产 Ganesha VFS 的权限行为。原始 COMPOUND 仍是实验功能，v4.1 仅做内部实验，v4.2 不支持。
+- v4.0 不支持自动重连、写入重放、租约续期或状态恢复，也不支持锁、委托、回调和 RPCSEC_GSS。断连后须新建客户端，重试前先核实可能已经写入的数据。
 - 端到端行为取决于服务端导出策略、身份映射、防火墙、rpcbind 和 mountd 配置。
-- 自动化测试覆盖协议编码和本地行为；CI 会针对 NFS-Ganesha 和 Ubuntu Linux 内核 NFS 服务端运行 NFSv3 集成测试。更广泛的服务端互操作矩阵仍属于后续路线图。
+- CI 在 Ganesha 和 Ubuntu 内核 NFS 上运行 v3、v4.0 集成测试；具体环境和范围见兼容性矩阵。
 
 ## 文档
 

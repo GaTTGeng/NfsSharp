@@ -5,8 +5,8 @@
     <Version>1.5.0</Version>
     <Authors>NfsSharp Contributors</Authors>
     <Company>NfsSharp</Company>
-    <Description>Managed NFS client SDK for .NET with NFSv3 and experimental NFSv4 APIs</Description>
-    <PackageTags>nfs;nfs-v3;rpc;xdr;storage;network</PackageTags>
+    <Description>Managed NFS protocol and client SDK for .NET</Description>
+    <PackageTags>nfs;nfs-v3;nfs-v4.0;rpc;xdr;storage;network</PackageTags>
     <RepositoryType>git</RepositoryType>
     <RepositoryUrl>https://github.com/GaTTGeng/NfsSharp</RepositoryUrl>
     <PackageProjectUrl>https://github.com/GaTTGeng/NfsSharp</PackageProjectUrl>

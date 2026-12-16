@@ -1,8 +1,8 @@
 # NFS Compatibility
 
-NfsSharp provides managed NFS protocol and client APIs for .NET. NFSv3 over TCP is the primary target. NFSv4.0 remains experimental. The public client rejects NFSv4.1 and NFSv4.2.
+NfsSharp provides managed NFS protocol and client APIs for .NET. NFSv3 over TCP remains the main facade. The source tree has a defined [direct NFSv4.0 support profile](#supported-nfsv40-profile). The public client rejects NFSv4.1 and NFSv4.2.
 
-This matrix describes version 1.5.0. The .NET 9 runs below are historical evidence. The current source tree builds and tests only on `net10.0`. The NFSv3 and Linux MIT Kerberos compatibility scope is unchanged from 1.4.0.
+This matrix describes the current `net10.0` source tree for the next release. The published 1.5.0 packages retain their experimental v4.0 designation; the .NET 9 runs below are historical evidence. The NFSv3 and Linux MIT Kerberos compatibility scope is unchanged from 1.4.0.
 
 See the [roadmap](roadmap.md) for delivery order and the [GitHub milestones](https://github.com/GaTTGeng/NfsSharp/milestones) for live progress.
 
@@ -42,9 +42,10 @@ An implemented method without real-server verification remains partial or experi
 | NFSv3 file read, write, and commit | **Partial** | M1/M2/M3 |
 | NFSv3 create, remove, rename, link, and attribute mutation | **Partial** | M1/M2 |
 | RPCSEC_GSS and Kerberos | **Partial** | M4 |
-| NFSv4.0 COMPOUND operations | **Experimental** | M5 |
-| NFSv4.1 sessions and stateful operations | **Gated** | M5 |
-| NFSv4.2 SEEK, ALLOCATE, DEALLOCATE, COPY, and CLONE | **Gated** | M5 |
+| [Direct NFSv4.0 helper profile](#supported-nfsv40-profile) | **Supported** | M5 |
+| Raw NFSv4.0 COMPOUND | **Experimental** | M5 |
+| NFSv4.1 | **Experimental** internal metadata prototype; public sessions **Gated** | M5 |
+| NFSv4.2 SEEK, ALLOCATE, DEALLOCATE, COPY, and CLONE | Unsupported; public calls **Gated** | M5 |
 | Multi-server interoperability matrix | **Partial** | M2/M7 |
 | IPv6 and additional transport support | **Research** | M7 |
 
@@ -71,13 +72,13 @@ An implemented method without real-server verification remains partial or experi
 
 ## NFSv4 Boundary
 
-The high-level `NfsClient` remains NFSv3-only. The following evidence covers the **experimental** direct `NfsV4Client` and the internal fixtures identified below. No v4.0 result establishes v4.1 session or v4.2 interoperability.
+The high-level `NfsClient` remains NFSv3-only. The following evidence covers specified direct `NfsV4Client` methods and separately identified internal fixtures. No v4.0 result establishes v4.1 session or v4.2 interoperability.
 
 | Minor version | Public behavior | Evidence and tracking |
 | --- | --- | --- |
-| [4.0](#nfsv40-client-coverage) | **Experimental**; the listed helpers are **partial**. | [Scripted peer](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) and [NFS-Ganesha 4.3 and 6.5 MEM](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs), TCP/AUTH_SYS. [Timestamps #93](https://github.com/GaTTGeng/NfsSharp/issues/93), [operation baseline #111](https://github.com/GaTTGeng/NfsSharp/issues/111). |
-| [4.1](#nfsv41-session-operations) | **Gated**; no public session operations. | Internal metadata batch on NFS-Ganesha 4.3 MEM (TCP/AUTH_SYS). [Session setup #92](https://github.com/GaTTGeng/NfsSharp/issues/92), [recovery #112](https://github.com/GaTTGeng/NfsSharp/issues/112). |
-| [4.2](#nfsv42-advanced-operations) | **Gated**; none of the five advanced helpers can run. | Local rejection and two private argument fixtures only. [Per-operation validation #113](https://github.com/GaTTGeng/NfsSharp/issues/113). |
+| [4.0](#supported-nfsv40-profile) | **Supported** for the listed helpers within the TCP/AUTH_SYS profile. Raw COMPOUND remains **Experimental**. | [Scripted peer](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs), [real Ubuntu kernel and Ganesha MEM jobs](../tests/integration/README.md#experimental-nfsv40-fixture), and [kernel service restart](../tests/NfsSharp.Tests/NfsV40KernelRestartTests.cs). [Operation baseline #111](https://github.com/GaTTGeng/NfsSharp/issues/111), [support evidence #114](https://github.com/GaTTGeng/NfsSharp/issues/114). |
+| [4.1](#nfsv41-session-operations) | **Experimental** internally, **Gated** publicly. | Internal metadata batch on NFS-Ganesha 4.3 MEM (TCP/AUTH_SYS). [Session setup #92](https://github.com/GaTTGeng/NfsSharp/issues/92), [recovery #112](https://github.com/GaTTGeng/NfsSharp/issues/112). |
+| [4.2](#nfsv42-advanced-operations) | Unsupported. The five public advanced helpers are **Gated**. | Local rejection and private argument fixtures only. [Per-operation validation #113](https://github.com/GaTTGeng/NfsSharp/issues/113). |
 
 **Implemented** means code exists, not that it can be called or is supported. Internal results do not remove a public gate. The NFSv3 Kerberos tests do not apply to any minor version of NFSv4.
 
@@ -85,21 +86,28 @@ The high-level `NfsClient` remains NFSv3-only. The following evidence covers the
 
 Enabling v4.1 or v4.2 requires complete [CREATE_SESSION channel negotiation](https://www.rfc-editor.org/rfc/rfc8881#section-18.36), session and slot state, [SEQUENCE](https://www.rfc-editor.org/rfc/rfc8881#section-18.46) on session-bound calls, wire tests and server interoperability evidence. Protocol model types alone do not provide a session.
 
+### Supported NFSv4.0 profile
+
+- **Client and transport:** .NET 10, direct `NfsV4Client`, explicit minor version 0 and `PortmapPort = 0` for TCP 2049. The export accepts an unprivileged source port and AUTH_SYS numeric identities. File paths are relative to the v4 pseudo-root. AUTH_SYS is for a trusted network; it does not provide cryptographic authentication or encryption.
+- **Server evidence:** Ubuntu 24.04 Linux kernel NFS with an ordinary writable filesystem export, and Ganesha 4.3 MEM as a second protocol implementation. Linux alone provides the directory-creation permission and daemon-restart evidence. Verification runs on Linux with .NET 10; Windows and macOS clients have not been verified. Ganesha VFS, other production backends, read-only export policy, root squashing, alternate transports or portmapper-discovered endpoints are outside this support profile.
+- **I/O and connection loss:** Only the helpers listed as Supported below, with single-request reads/writes and `FileSync` writes in the verified profile. The client retires an interrupted connection without replaying a mutation. Reconnect explicitly and inspect the result of any possibly executed mutation before retrying. The kernel restart test proves read-back with a new client after restarting that service, not power-loss durability or recovery of the old state.
+- **Outside the contract:** Raw caller-assembled COMPOUND, arbitrary attributes, symlinks/hard links, locking, delegations, a callback service, lease renewal or state reclaim, automatic reconnect/retry, Kerberos/RPCSEC_GSS, v4.1, and v4.2. See the [direct client example](getting-started.md#use-the-direct-nfsv40-client).
+
 ### NFSv4.0 client coverage
 
 [Deterministic fixtures](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) exercise the public API over loopback with independent RFC operation and attribute numbers. [Opt-in integration](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs) exercised **NFS-Ganesha 4.3 and 6.5**, each with a disposable MEM export at `/export`, NFSv4.0 only, TCP 2049, AUTH_SYS UID/GID 0, numeric owners and an unprivileged source port. Both passed the same two API scenarios on Linux/.NET 9. This is one server family. The [repository fixture](../tests/integration/README.md#experimental-nfsv40-fixture) pins 4.3; 6.5 was a [separate run](https://github.com/GaTTGeng/NfsSharp/pull/144).
 
 | Direct API | v4.0 level | Evidence and limits |
 | --- | --- | --- |
-| `ConnectAsync` | Partial | SETCLIENTID and SETCLIENTID_CONFIRM with the server verifier. Both servers used explicit minor 0 and `PortmapPort = 0` (direct 2049). The peer tests GETPORT; the convenience overload forwards to minor 0 with default options. [RPCSEC_GSS is rejected locally](../tests/NfsSharp.Tests/NfsProtocolTests.cs). |
-| `CompoundAsync` | Partial | Both servers via the helpers below. The wire peer checks procedure 1, tag, count, order, the successful prefix through the first failure, and final status. Raw calls return the prefix; helpers throw `NfsException` with the failing status. This is not support for arbitrary opcode unions. |
-| `GetAttributesAsync` | Partial | Root-relative LOOKUP, mode, size, timestamps and middle-LOOKUP NOENT. The wire test uses bits 47 and 53 for access and modification times; `DateTime` truncates to 100 ns. |
-| `ReadDirAsync` | Partial | Resolve with GETFH, then use that handle with PUTFH for every page, including page one. A 1,024-byte limit forces continuation. The peer checks the cookie, verifier, stale handle and non-progress cases. Attribute coverage is type and fileid (bit 20); no snapshot guarantee during concurrent mutation. |
-| `SecInfoAsync` | Partial | Resolves the parent and reports AUTH_SYS. Listing flavors does not negotiate them. |
-| `CreateAsync` | Partial | Directory CREATE; regular file via GUARDED OPEN and CLOSE, including EXIST. Only optional mode is accepted (regular files default to 0600). Other types and attributes are unsupported. |
-| `RenameAsync`, `RemoveAsync` | Partial | Same-directory rename, file and empty directory removal. Both servers also moved a file into a child directory with SAVEFH/RENAME, preserving file ID and content. No cross-file-system or replacement guarantee. |
-| `ReadAsync`, `WriteAsync` | Partial | Anonymous stateid on both servers. One request, possibly short; the caller handles offsets/counts. The integer WRITE result is not a durability guarantee. |
-| `OpenWriteCloseAsync` | Partial | Existing file only. OPEN/GETFH, conditional OPEN_CONFIRM, WRITE/COMMIT and independent CLOSE. Owner sequence, confirmed stateid, verifier mismatch and cleanup on failure have dedicated wire cases. No automatic replay. |
+| `ConnectAsync` | Supported | SETCLIENTID and SETCLIENTID_CONFIRM with the server verifier, with explicit minor 0 and `PortmapPort = 0`. The peer tests GETPORT separately; the convenience overload uses default options and is not part of this direct-port profile. [RPCSEC_GSS is rejected locally](../tests/NfsSharp.Tests/NfsProtocolTests.cs). |
+| `CompoundAsync` | Experimental | Known result layouts only. The wire peer checks procedure 1, tag, count, order, the successful prefix through the first failure, and final status. Raw calls return the prefix; helpers throw `NfsException` with the failing status. There is no guarantee for arbitrary caller-assembled XDR. |
+| `GetAttributesAsync` | Supported | Root-relative LOOKUP; type, size, mode, link count, owner, group, and access/modification time when present. Check `HasAttribute` rather than interpreting zero as missing. `DateTime` truncates to 100 ns. This helper does not request file ID; use a `ReadDirAsync` entry for it. |
+| `ReadDirAsync` | Supported | Resolve with GETFH, then use that handle with PUTFH for every page. The peer checks the cookie, verifier, stale handle and non-progress cases. The requested entry attributes are type and file ID. No snapshot guarantee during concurrent mutation. |
+| `SecInfoAsync` | Supported | Resolves the parent and reports the server's listed flavors, including AUTH_SYS in the profile. Listing flavors does not negotiate or switch authentication. |
+| `CreateAsync` | Supported | Directory CREATE; regular file via GUARDED OPEN and CLOSE, including EXIST. Only optional mode is accepted (regular files default to 0600). Other types and attributes are unsupported. |
+| `RenameAsync`, `RemoveAsync` | Supported | Within one export: rename a file, including moving into a child directory, and remove a file or empty directory. Verified moves preserve file ID and content. No cross-file-system, replacement, or recursive removal guarantee. |
+| `ReadAsync`, `WriteAsync` | Supported | Anonymous stateid on both fixtures. One request, possibly short; the caller handles offsets/counts. Verified writes request `FileSync`; the integer WRITE result is not itself a durability guarantee. |
+| `OpenWriteCloseAsync` | Supported | Existing regular file only. OPEN/GETFH, conditional OPEN_CONFIRM, WRITE/COMMIT and independent CLOSE. Owner sequence, confirmed stateid, verifier mismatch and cleanup on failure have dedicated wire cases. Callers must handle short writes; no automatic replay. |
 | Locks, delegations, callbacks, lease renewal, reclaim/recovery | Unsupported | No lock manager, callback service, background renewal, replay cache or reboot recovery. The client does not advertise a callback endpoint. |
 
 ### NFSv4.0 operation evidence
