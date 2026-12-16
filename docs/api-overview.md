@@ -28,6 +28,8 @@ For a `GetAttributesAsync` result, `NfsV4Fattr.HasAttribute(NfsV4Attr.Size)` rep
 
 `NfsV4SessionInfo` is a protocol model only, not a handle for managing a live session. On a v4.0 connection, `CompoundAsync` accepts only operations with a [defined result layout](nfs-compatibility.md#nfsv40-operation-evidence), including in the final position. It returns the original status, and a failed raw SETATTR still carries its returned attributes-set bitmap in `Data`. See the [v4.2 matrix](nfs-compatibility.md#nfsv42-advanced-operations) for the experimental range helpers and remaining local gates.
 
+READ_PLUS and IO_ADVISE remain internal. READ_PLUS has a known backend byte-integrity incompatibility; no safe positive real-server IO_ADVISE response has been established.
+
 NFSv3 transient transport retries are conservative: automatic reconnect/retry is limited to retry-safe discovery, mount negotiation, read-only NFS procedures, and `COMMIT`. Mutating procedures such as `SETATTR`, `WRITE`, `CREATE`, `REMOVE`, `RENAME`, and link creation surface the transport failure to the caller instead of being replayed automatically.
 
 For NFSv3, `NfsClientOptions.MaxRetries` sets the number of retries after the initial attempt. `RetryDelay` is a fixed delay between attempts, and caller cancellation interrupts that delay. A retry-safe procedure is sent again on a fresh connection after a transient transport failure; the RPC attempt receives a new XID. The client does not use exponential backoff, and applications should apply their own higher-level limits when coordinating repeated operations.

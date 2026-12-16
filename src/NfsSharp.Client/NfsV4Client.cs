@@ -592,6 +592,86 @@ public sealed class NfsV4Client : IAsyncDisposable
 
     // --- NFSv4.2 Operations ---
 
+    /// <summary>Read one sparse response with data/hole extents and explicit EOF (experimental v4.2).</summary>
+    /// <remarks>
+    /// The client bounds the request to the negotiated channel. A short response is not necessarily EOF.
+    /// A hole can extend beyond the requested range and represents zeros without a data allocation.
+    /// </remarks>
+    internal async Task<NfsV42ReadPlusResult> ReadPlusAsync(string path, ulong offset, uint count, CancellationToken ct)
+    {
+        RequireV42("READ_PLUS");
+        var requestCount = BoundV42Read(offset, count, envelopeAllowance: 256);
+        var ops = MakeParentLookupOps(path, out var name);
+        ops.Add(MakeOpenOp(name, NfsV4OpenShareAccess.Read, NfsV4OpenShareDeny.None));
+        return await WithOpenFileAsync(ops, async (put, state) =>
+        {
+            var read = MakeOp(NfsV4Op.ReadPlus, w =>
+            {
+                state.Encode(w);
+                w.ULong(offset);
+                w.UInt(requestCount);
+            });
+            var response = await HelperCompoundAsync(new NfsV4CompoundRequest
+            {
+                Tag = "read-plus",
+                Operations = [put, read]
+            }, ct);
+            EnsureCompoundOk(response, "READ_PLUS");
+            var result = NfsV42ReadPlusResult.Decode(response.Results[^1].Data!);
+            result.ValidateRange(offset, requestCount);
+            return result;
+        }, ct);
+    }
+
+    /// <summary>Give the server I/O advice and read on the same open state (experimental v4.2).</summary>
+    /// <remarks>
+    /// The returned bits describe the server's response, not a guarantee of changed behavior.
+    /// An unsupported IO_ADVISE is surfaced before READ; no plain READ is substituted.
+    /// </remarks>
+    internal async Task<(byte[] Data, NfsV4Bitmap AcceptedHints)> ReadWithAdviceAsync(
+        string path, ulong offset, uint count, IReadOnlyList<NfsV42IoAdviceHint> hints, CancellationToken ct)
+    {
+        RequireV42("IO_ADVISE");
+        ArgumentNullException.ThrowIfNull(hints);
+        if (hints.Count is < 1 or > 11 || hints.Any(hint => !Enum.IsDefined(hint)))
+            throw new ArgumentException("Specify one or more defined IO_ADVISE hints.", nameof(hints));
+        var requestedHints = NfsV4Bitmap.Of(hints.Select(hint => (uint)hint).ToArray());
+        var requestCount = BoundV42Read(offset, count, envelopeAllowance: 384);
+        var ops = MakeParentLookupOps(path, out var name);
+        ops.Add(MakeOpenOp(name, NfsV4OpenShareAccess.Read, NfsV4OpenShareDeny.None));
+        return await WithOpenFileAsync(ops, async (put, state) =>
+        {
+            var advise = MakeOp(NfsV4Op.IoAdvise, w =>
+            {
+                state.Encode(w);
+                w.ULong(offset);
+                w.ULong(requestCount);
+                requestedHints.Encode(w);
+            });
+            var response = await HelperCompoundAsync(new NfsV4CompoundRequest
+            {
+                Tag = "advise-read",
+                Operations = [put, advise, MakeReadOp(offset, requestCount, state)]
+            }, ct);
+            EnsureCompoundOk(response, "IO_ADVISE/READ");
+            var accepted = NfsV4Bitmap.Decode(response.Results[1].Data!);
+            var result = response.Results[2].Data!;
+            var eof = result.Bool();
+            var data = result.Opaque((int)requestCount);
+            if (!eof && requestCount != 0 && data.Length == 0)
+                throw new NfsException("NFSv4 READ made no progress.");
+            return (data, accepted);
+        }, ct);
+    }
+
+    private uint BoundV42Read(ulong offset, uint count, int envelopeAllowance)
+    {
+        if (offset > ulong.MaxValue - count)
+            throw new ArgumentOutOfRangeException(nameof(count), "The read range must not overflow.");
+        var session = _v41 ?? throw new NfsException("NFSv4.2 session is not established.");
+        return Math.Min(count, (uint)(session.MaxResultPayload - envelopeAllowance));
+    }
+
     /// <summary>Find data or a hole in a sparse file on an experimental v4.2 connection.</summary>
     /// <remarks>IsHole identifies a hole found before EOF. Use <see cref="SeekExtentAsync"/> for the explicit EOF flag.</remarks>
     public async Task<(ulong Offset, bool IsHole)> SeekAsync(string path, ulong offset, bool seekHole, CancellationToken ct)
