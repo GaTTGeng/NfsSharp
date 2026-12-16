@@ -112,8 +112,11 @@ The [integration scenarios](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs) e
 
 - `AuthSysExercisesNamespaceMetadataAndIo` checks security flavors, guarded creation and collision, literal directory names, stateful and anonymous I/O, metadata, same-directory rename and removal.
 - `ContinuesByHandleAndMovesBetweenDirectories` forces READDIR continuation, then checks file identity and bytes across a directory move.
+- `NonRootAuthSysHonorsReadAndWritePermissions` verifies that UID/GID 65534 can list and read the permitted file, cannot read the owner-only file, and cannot overwrite the public file.
 
-Current .NET 10 CI runs both scenarios against two fixture implementations: NFS-Ganesha 4.3 MEM and Ubuntu 24.04 Linux kernel NFS, each over loopback TCP 2049 using AUTH_SYS and a writable disposable `/export`. See the [fixture and artifacts](../tests/integration/README.md#experimental-nfsv40-fixture) for results and the exact package/kernel version. The kernel run does not establish compatibility with other exports, authentication settings, reclaim or restart recovery.
+Current .NET 10 CI runs these scenarios against two fixture implementations: NFS-Ganesha 4.3 MEM and Ubuntu 24.04 Linux kernel NFS, each over loopback TCP 2049 using AUTH_SYS and a writable disposable `/export`. See the [fixture and artifacts](../tests/integration/README.md#experimental-nfsv40-fixture) for results and the exact package/kernel version. The permission case does not establish root-squash or read-only export behavior; these runs do not establish reclaim or restart recovery.
+
+Only the Linux kernel job uses its local filesystem to verify denial of creating a file in an owner-only-writable directory. The Ganesha MEM fixture is for protocol testing and is not an authorization baseline for creation or a production export recommendation.
 
 The Linux kernel fixture showed that changing from path lookup to PUTFH after page one could change the cookie representation and repeat entries. The current client resolves the path once and performs every READDIR through the same explicit handle. It passes back the cookie and verifier without interpreting or normalizing either value, at the cost of a separate initial handle lookup.
 

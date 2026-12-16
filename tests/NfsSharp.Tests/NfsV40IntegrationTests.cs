@@ -147,6 +147,49 @@ public sealed class NfsV40IntegrationTests(ITestOutputHelper testOutput)
         }
     }
 
+    [NfsV40IntegrationFact]
+    public async Task NonRootAuthSysHonorsReadAndWritePermissions()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        var options = new NfsClientOptions { PortmapPort = 0, UsePrivilegedSourcePort = false };
+        await using var owner = await NfsV4Client.ConnectAsync("127.0.0.1", 0, options, ct);
+        await using var reader = await NfsV4Client.ConnectAsync("127.0.0.1", 0,
+            options with { UserId = 65534, GroupId = 65534 }, ct);
+        var name = $"permissions-{Guid.NewGuid():N}";
+        var dir = "/export/" + name;
+        var payload = "owner payload"u8.ToArray();
+
+        await owner.CreateAsync("/export", name, NfsV4FType.Dir, NfsSetAttributes.DirectoryDefault, ct);
+        try
+        {
+            await owner.CreateAsync(dir, "public", NfsV4FType.Reg, NfsSetAttributes.FileDefault, ct);
+            await owner.CreateAsync(dir, "private", NfsV4FType.Reg, null, ct);
+            foreach (var leaf in new[] { "public", "private" })
+                Assert.Equal(payload.Length, await owner.OpenWriteCloseAsync(dir + "/" + leaf, 0, payload,
+                    NfsWriteStableHow.FileSync, ct));
+
+            Assert.Equal(["private", "public"], (await reader.ReadDirAsync(dir, ct)).Select(e => e.Name).Order());
+            Assert.Equal(payload, await reader.ReadAsync(dir + "/public", 0, (uint)payload.Length, ct));
+            var deniedRead = await Assert.ThrowsAsync<NfsException>(() => reader.ReadAsync(dir + "/private", 0, 1, ct));
+            Assert.Equal(NfsV4Status.Access, deniedRead.Status);
+            var deniedWrite = await Assert.ThrowsAsync<NfsException>(() =>
+                reader.WriteAsync(dir + "/public", 0, "denied"u8.ToArray(), NfsWriteStableHow.FileSync, ct));
+            Assert.Equal(NfsV4Status.Access, deniedWrite.Status);
+            Assert.Equal(payload, await owner.ReadAsync(dir + "/public", 0, (uint)payload.Length, ct));
+            Assert.Equal(["private", "public"], (await owner.ReadDirAsync(dir, ct)).Select(e => e.Name).Order());
+        }
+        finally
+        {
+            foreach (var leaf in new[] { "public", "private" })
+            {
+                try { await owner.RemoveAsync(dir, leaf, ct); }
+                catch (NfsException e) when (e.IsNotFound) { }
+            }
+            await owner.RemoveAsync("/export", name, ct);
+        }
+    }
+
     // Seed and remove the exact wire component in this run's private directory.
     // High-level mutation APIs intentionally reject backslashes in input names.
     private static async Task LiteralDirectoryAsync(NfsV4Client client, string parent, string leaf,
@@ -174,5 +217,47 @@ public sealed class NfsV40IntegrationTests(ITestOutputHelper testOutput)
                 new() { Op = op, Args = args.ToArray() }]
         }, ct);
         Assert.Equal(0u, response.Status);
+    }
+}
+
+public sealed class NfsV40KernelPermissionFactAttribute : FactAttribute
+{
+    public NfsV40KernelPermissionFactAttribute()
+    {
+        if (Environment.GetEnvironmentVariable("NFSSHARP_RUN_NFSV40_KERNEL_PERMISSIONS") != "1" ||
+            Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true" ||
+            Environment.GetEnvironmentVariable("RUNNER_ENVIRONMENT") != "github-hosted")
+            Skip = "Opt in only with the disposable GitHub-hosted Linux kernel NFSv4.0 fixture.";
+    }
+}
+
+[Trait("Category", "NfsV40KernelPermissions")]
+public sealed class NfsV40KernelPermissionTests
+{
+    [NfsV40KernelPermissionFact]
+    public async Task NonRootCannotCreateInAnOwnerWritableDirectory()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        var options = new NfsClientOptions { PortmapPort = 0, UsePrivilegedSourcePort = false };
+        await using var owner = await NfsV4Client.ConnectAsync("127.0.0.1", 0, options, ct);
+        await using var reader = await NfsV4Client.ConnectAsync("127.0.0.1", 0,
+            options with { UserId = 65534, GroupId = 65534 }, ct);
+        var name = $"permissions-{Guid.NewGuid():N}";
+        var dir = "/export/" + name;
+        await owner.CreateAsync("/export", name, NfsV4FType.Dir, NfsSetAttributes.DirectoryDefault, ct);
+        try
+        {
+            var denied = await Assert.ThrowsAsync<NfsException>(() =>
+                reader.CreateAsync(dir, "unexpected", NfsV4FType.Reg, null, ct));
+            Assert.Equal(NfsV4Status.Access, denied.Status);
+            Assert.Empty(await owner.ReadDirAsync(dir, ct));
+        }
+        finally
+        {
+            try { await owner.RemoveAsync(dir, "unexpected", ct); }
+            catch (NfsException e) when (e.IsNotFound) { }
+            await owner.RemoveAsync("/export", name, ct);
+        }
     }
 }
