@@ -31,6 +31,27 @@ internal static class NfsV42OffloadWire
         EncodeLocation(writer, destination);
     }
 
+    // RFC 7862 sections 15.2.3 and 15.3.2: reuse the notification state ID
+    // and the complete ordered source list, without resolving or selecting it.
+    internal static void EncodeNotifiedCopyArgs(XdrWriter writer, NfsV42CopyNotifyResult notification,
+        NfsV4StateId destination, ulong sourceOffset, ulong destinationOffset, ulong count,
+        NfsV42CopyRequirements requirements)
+    {
+        ArgumentNullException.ThrowIfNull(notification);
+        ArgumentNullException.ThrowIfNull(destination);
+        if (notification.Sources.Count is < 1 or > MaxLocations)
+            throw new ArgumentException("Expected a nonempty bounded COPY_NOTIFY source list.", nameof(notification));
+        if (count > ulong.MaxValue - sourceOffset || count > ulong.MaxValue - destinationOffset)
+            throw new ArgumentOutOfRangeException(nameof(count), "The COPY range overflows a wire offset.");
+
+        new NfsV42CopyRange(notification.StateId, destination, sourceOffset, destinationOffset, count)
+            .EncodeStateAndRange(writer);
+        requirements.Encode(writer);
+        writer.UInt((uint)notification.Sources.Count);
+        foreach (var source in notification.Sources)
+            EncodeLocation(writer, source);
+    }
+
     internal static NfsV42OffloadStatusResult DecodeStatusSuccess(XdrReader reader, XdrWriter? capture = null)
     {
         var count = reader.ULong();

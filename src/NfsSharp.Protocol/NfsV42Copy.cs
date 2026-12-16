@@ -51,7 +51,9 @@ internal sealed record NfsV42CopyResult(NfsV4StateId? CallbackId, ulong Count,
 internal readonly record struct NfsV42CopyRange(NfsV4StateId Source, NfsV4StateId Destination,
     ulong SourceOffset, ulong DestinationOffset, ulong Count)
 {
-    internal void EncodeClone(XdrWriter writer)
+    internal void EncodeClone(XdrWriter writer) => EncodeStateAndRange(writer);
+
+    internal void EncodeStateAndRange(XdrWriter writer)
     {
         Source.Encode(writer);
         Destination.Encode(writer);
@@ -62,7 +64,7 @@ internal readonly record struct NfsV42CopyRange(NfsV4StateId Source, NfsV4StateI
 
     internal void EncodeIntraServerCopy(XdrWriter writer, bool consecutive, bool synchronous = true)
     {
-        EncodeClone(writer);
+        EncodeStateAndRange(writer);
         writer.Bool(consecutive);
         writer.Bool(synchronous);
         writer.UInt(0); // No source-server list for intra-server COPY.
