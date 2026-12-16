@@ -9,7 +9,7 @@
 
 NfsSharp is a managed NFS client SDK for .NET. It provides asynchronous APIs for discovering exports, mounting an export, browsing directories, reading and writing files, managing links and attributes, and querying file-system capabilities without invoking native NFS command-line tools.
 
-The high-level `NfsClient` facade supports NFSv3 over TCP. The next release has separate [NFSv4.0](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv40-profile) and [NFSv4.1](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv41-profile) support profiles for specified `NfsV4Client` helpers over TCP with AUTH_SYS. The published 1.5.0 packages still designate v4.0 experimental and do not enable public v4.1. v4.2 is rejected without falling back to another minor version.
+The high-level `NfsClient` facade supports NFSv3 over TCP. The next release has separate [NFSv4.0](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv40-profile) and [NFSv4.1](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv41-profile) support profiles for specified `NfsV4Client` helpers over TCP with AUTH_SYS. The published 1.5.0 packages still designate v4.0 experimental and do not enable public v4.1. The [limited v4.2 profile](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#nfsv42-advanced-operations) is experimental and requires an explicit opt-in.
 
 ## Packages
 
@@ -120,7 +120,7 @@ This list describes the NFSv3 surface. For v4.0 and v4.1, see the [direct client
 
 - NFSv3 over TCP is the primary supported protocol and the only protocol exposed by the high-level facade.
 - NFSv2 is not implemented.
-- NFSv4.0 and v4.1 support only the documented direct TCP/AUTH_SYS helpers. The server, operation and recovery evidence is listed separately for each version. Raw COMPOUND is v4.0-only and experimental. v4.2 is unsupported.
+- NFSv4.0 and v4.1 support only the documented direct TCP/AUTH_SYS helpers. The server, operation and recovery evidence is listed separately for each version. Raw COMPOUND is v4.0-only and experimental. The limited experimental v4.2 profile never falls back to another minor version.
 - Neither v4 profile offers automatic reconnect or replay, lease renewal or state reclaim, locks, delegations, callbacks, or RPCSEC_GSS. Connect a new client after transport loss and check any possibly applied write before retrying it.
 - End-to-end behavior depends on the server's export policy, identity mapping, firewall, rpcbind, and mountd configuration.
 - CI runs real-server integration suites with the fixture boundaries in the compatibility matrix.

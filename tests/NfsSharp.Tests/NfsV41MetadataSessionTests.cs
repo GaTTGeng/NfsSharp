@@ -35,6 +35,8 @@ public sealed class NfsV41MetadataSessionTests
         uint requestCount = 0, uint minorVersion = 1) => (r, w) =>
     {
         var tag = r.Str();
+        if (minorVersion == 2)
+            Assert.Equal(0, System.Text.Encoding.UTF8.GetByteCount(tag) & 3);
         Assert.Equal(minorVersion, r.UInt());
         Assert.Equal(requestCount == 0 ? (op == 53 ? 4u : 1u) : requestCount, r.UInt());
         Assert.Equal(op, r.UInt());

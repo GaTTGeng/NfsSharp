@@ -69,6 +69,7 @@ internal sealed class NfsV41Session
         params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations)
     {
         ct.ThrowIfCancellationRequested();
+        tag = PrepareTag(tag, _minorVersion);
         if (operations.Length + 1 > _fore.MaxOperations)
             throw new NfsException($"NFSv4.{_minorVersion} COMPOUND exceeds the negotiated operation limit.");
 
@@ -154,16 +155,17 @@ internal sealed class NfsV41Session
         }
     }
 
-    private static bool IsSupportedOperation(NfsV4Op op) =>
+    private bool IsSupportedOperation(NfsV4Op op) =>
         op is NfsV4Op.PutRootFh or NfsV4Op.Putfh or NfsV4Op.Lookup or
             NfsV4Op.GetFh or NfsV4Op.GetAttr or NfsV4Op.ReadDir or NfsV4Op.SecInfo or
             NfsV4Op.ReclaimComplete or NfsV4Op.Read or NfsV4Op.Create or NfsV4Op.Open or
             NfsV4Op.Write or NfsV4Op.Commit or NfsV4Op.Close or NfsV4Op.Remove or
-            NfsV4Op.SaveFh or NfsV4Op.Rename;
+            NfsV4Op.SaveFh or NfsV4Op.Rename ||
+        (_minorVersion == 2 && op is (NfsV4Op.Allocate or NfsV4Op.Deallocate or NfsV4Op.Seek));
 
     private static bool NeedsCachedReply(NfsV4Op op) =>
         op is NfsV4Op.ReclaimComplete or NfsV4Op.Create or NfsV4Op.Open or NfsV4Op.Write or
-            NfsV4Op.Commit or NfsV4Op.Close or NfsV4Op.Remove or NfsV4Op.Rename;
+            NfsV4Op.Commit or NfsV4Op.Close or NfsV4Op.Remove or NfsV4Op.Rename or NfsV4Op.Allocate or NfsV4Op.Deallocate;
 
     // RFC 8881 §18.35. Use an independent owner and verifier, not a persistent
     // machine identity. Never adopt or tear down a previously confirmed owner.
@@ -248,7 +250,7 @@ internal sealed class NfsV41Session
     private static async Task<XdrReader> SingleAsync(IRpcCallClient rpc, uint minorVersion, NfsV4Op op,
         Action<XdrWriter> encode, CancellationToken ct)
     {
-        var tag = op.ToString();
+        var tag = PrepareTag(op.ToString(), minorVersion);
         var request = Header(tag, minorVersion, 1);
         request.UInt((uint)op);
         encode(request);
@@ -265,6 +267,16 @@ internal sealed class NfsV41Session
         request.UInt(minorVersion);
         request.UInt((uint)count);
         return request;
+    }
+
+    private static string PrepareTag(string tag, uint minorVersion)
+    {
+        if (minorVersion != 2) return tag;
+
+        // Use an aligned tag body for session helpers. Keep exact tag matching
+        // and strict XDR decoding rather than accepting non-canonical tag echoes.
+        var remainder = Encoding.UTF8.GetByteCount(tag) & 3;
+        return remainder == 0 ? tag : tag + new string(' ', 4 - remainder);
     }
 
     private static async Task<NfsV4CompoundResponse> CallAsync(IRpcCallClient rpc, XdrWriter request,
