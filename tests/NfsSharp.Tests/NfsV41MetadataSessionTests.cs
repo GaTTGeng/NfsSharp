@@ -175,22 +175,27 @@ public sealed class NfsV41MetadataSessionTests
         peer.Verify();
     }
 
-    [Fact]
-    public async Task ServerMayAdvertiseAnAdditionalRoleWithoutSelectingPnfs()
+    [Theory]
+    [InlineData(0x20001u)]
+    [InlineData(0x60000u)]
+    [InlineData(0x50000u)]
+    public async Task OrdinaryMetadataDoesNotRequireLayoutsEvenWhenAdvertised(uint roles)
     {
-        var peer = new Peer(Register(0x30000), Create(), Type(1, "export"), Destroy(), Release());
+        var peer = new Peer(Register(roles), Create(), Type(1, "export"), Destroy(), Release());
         var entries = await NfsV41MetadataSession.ReadTypesAsync(peer, ["export"], CancellationToken.None);
         Assert.Equal(NfsV4FType.Dir, Assert.Single(entries).Type);
         peer.Verify();
     }
 
-    [Fact]
-    public async Task PnfsOnlyServerIsRejectedBeforeCreatingASession()
+    [Theory]
+    [InlineData(0x40000u)]
+    [InlineData(0x30000u)]
+    public async Task UnsupportedRolesAreRejectedBeforeCreatingASession(uint roles)
     {
-        var peer = new Peer(Register(0x20000));
+        var peer = new Peer(Register(roles));
         var error = await Assert.ThrowsAsync<NfsException>(() =>
             NfsV41MetadataSession.ReadTypesAsync(peer, ["export"], CancellationToken.None));
-        Assert.Contains("non-pNFS", error.Message);
+        Assert.Contains("metadata-serving role", error.Message);
         peer.Verify();
     }
 
