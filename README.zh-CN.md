@@ -8,7 +8,7 @@
 
 NfsSharp 是一个面向 .NET 的托管 NFS 客户端 SDK。它提供异步 API，可用于发现导出目录、挂载导出、浏览目录、读写文件、管理链接和属性，以及查询文件系统能力，无需调用本机 NFS 命令行工具。
 
-高层 `NfsClient` 支持基于 TCP 的 NFSv3。下一版本将正式支持 `NfsV4Client` 的[指定 NFSv4.0 操作](docs/nfs-compatibility.md#supported-nfsv40-profile)，连接限定为 TCP 和 AUTH_SYS；已发布的 1.5.0 包中 v4.0 仍是实验功能。公共客户端会在连接前拒绝 v4.1 和 v4.2，不自动降级。
+高层 `NfsClient` 支持基于 TCP 的 NFSv3。下一版本将正式支持 `NfsV4Client` 的[指定 NFSv4.0 操作](docs/nfs-compatibility.md#supported-nfsv40-profile)，连接限定为 TCP 和 AUTH_SYS；已发布的 1.5.0 包中 v4.0 仍是实验功能。当前源码另提供实验性的 v4.1 元数据直连；v4.2 仍不支持，不会自动降级。
 
 ## NuGet 包
 
@@ -93,7 +93,7 @@ await client.UnMountDeviceAsync();
 
 - 基于 TCP 的 NFSv3 是当前主要支持的协议，也是高层 facade 唯一暴露的协议。
 - 尚未实现 NFSv2。
-- v4.0 只正式支持文档列出的 TCP/AUTH_SYS 直连操作。CI 验证 Ubuntu 24.04 内核 NFS 和 Ganesha 4.3 MEM 协议夹具；MEM 不代表生产 Ganesha VFS 的权限行为。原始 COMPOUND 仍是实验功能，v4.1 仅做内部实验，v4.2 不支持。
+- v4.0 只正式支持文档列出的 TCP/AUTH_SYS 直连操作。CI 验证 Ubuntu 24.04 内核 NFS 和 Ganesha 4.3 MEM 协议夹具；MEM 不代表生产 Ganesha VFS 的权限行为。原始 COMPOUND 仍是实验功能，v4.1 只启用实验性的元数据查询，v4.2 不支持。
 - v4.0 不支持自动重连、写入重放、租约续期或状态恢复，也不支持锁、委托、回调和 RPCSEC_GSS。断连后须新建客户端，重试前先核实可能已经写入的数据。
 - 端到端行为取决于服务端导出策略、身份映射、防火墙、rpcbind 和 mountd 配置。
 - CI 在 Ganesha 和 Ubuntu 内核 NFS 上运行 v3、v4.0 集成测试；具体环境和范围见兼容性矩阵。

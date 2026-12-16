@@ -8,7 +8,7 @@ namespace NfsSharp.Client;
 
 /// <summary>
 /// Direct NFSv4.0 client for the documented TCP/AUTH_SYS file and directory profile.
-/// NFSv4.1 and v4.2 are not supported by this public client.
+/// Explicit NFSv4.1 metadata sessions are experimental. NFSv4.2 is not supported.
 /// </summary>
 /// <remarks>Raw COMPOUND remains experimental. There is no automatic reconnect, replay, or lease recovery.</remarks>
 // Public methods expose the documented experimental client API to external consumers.
@@ -28,6 +28,9 @@ public sealed class NfsV4Client : IAsyncDisposable
     private readonly uint _minorVersion;
 
     private Conn? _nfs;
+    private RpcClient? _v41Rpc;
+    private NfsV41Session? _v41;
+    private int _disposingV41;
     private uint _xid;
 
     private ulong _clientId;
@@ -54,8 +57,9 @@ public sealed class NfsV4Client : IAsyncDisposable
 
     /// <summary>Connect using AUTH_SYS. Set PortmapPort to zero for direct NFSv4.0 TCP port 2049.</summary>
     /// <remarks>
-    /// Only minor version 0 is accepted. Other versions fail locally without a network request or fallback.
-    /// A positive <see cref="NfsClientOptions.CommandTimeout"/> bounds the optional portmapper lookup.
+    /// Minor version 1 currently permits only experimental metadata calls and requires explicit
+    /// direct TCP port 2049. Other minor versions fail locally without a fallback.
+    /// A positive <see cref="NfsClientOptions.CommandTimeout"/> bounds a v4.0 portmapper lookup.
     /// </remarks>
     // ReSharper disable once MemberCanBePrivate.Global
     public static async Task<NfsV4Client> ConnectAsync(
@@ -66,12 +70,15 @@ public sealed class NfsV4Client : IAsyncDisposable
     {
         if (string.IsNullOrWhiteSpace(server))
             throw new NfsException("NFS server is empty.");
-        RequireV40(minorVersion);
+        if (minorVersion != 1)
+            RequireV40(minorVersion);
 
         options ??= NfsClientOptions.Default;
         options.Validate(allowDirectNfs: true);
+        if (minorVersion == 1 && options.PortmapPort != 0)
+            throw new NfsException("Experimental NFSv4.1 requires a direct connection: set PortmapPort to zero.");
         if (options.GssMechanism is not null || options.GssMechanismFactory is not null)
-            throw new NfsException("RPCSEC_GSS is not supported by the NFSv4.0 client.");
+            throw new NfsException("RPCSEC_GSS is not supported by this NFSv4 client.");
 
         // Resolve first; every later socket open reuses this address.
         var ip = await ResolveAddressAsync(server, ct);
@@ -86,7 +93,18 @@ public sealed class NfsV4Client : IAsyncDisposable
 
         try
         {
-            await client.SetClientIdAsync(ct);
+            if (minorVersion == 1)
+            {
+                // Bind this session to this stream; never reconnect or replay RPC calls on its behalf.
+                var rpc = new RpcClient(client._nfs.Stream,
+                    options with { MaxRetries = 0, MaxOutstandingRpcCallsPerConnection = 1 });
+                client._v41Rpc = rpc;
+                client._v41 = await NfsV41Session.OpenAsync(rpc, ct);
+            }
+            else
+            {
+                await client.SetClientIdAsync(ct);
+            }
 
             client._logger?.LogInformation("NFSv4.{Minor} connected to {Server}:{Port}", minorVersion, server, nfsPort);
             return client;
@@ -111,7 +129,8 @@ public sealed class NfsV4Client : IAsyncDisposable
     public async Task<NfsV4CompoundResponse> CompoundAsync(NfsV4CompoundRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        RequireV40(_minorVersion);
+        if (_minorVersion != 0)
+            throw new NfsException("Only GETATTR and READDIR helpers are available on experimental NFSv4.1 connections.");
         RequireV40(request.MinorVersion);
         var tag = request.Tag;
         var operations = request.Operations;
@@ -183,6 +202,39 @@ public sealed class NfsV4Client : IAsyncDisposable
         }
     }
 
+    private async Task<NfsV4CompoundResponse> MetadataCompoundAsync(NfsV4CompoundRequest request, CancellationToken ct)
+    {
+        if (_minorVersion == 0)
+            return await CompoundAsync(request, ct);
+
+        await _rpcLock.WaitAsync(ct);
+        try
+        {
+            if (Volatile.Read(ref _disposingV41) != 0 || _v41 is not { } session)
+                throw new NfsException("NFSv4.1 session is not established.");
+
+            var operations = request.Operations.Select(operation =>
+            {
+                Action<XdrWriter>? encode = operation.Args is { Length: > 0 } args ? w => w.Raw(args) : null;
+                return (operation.Op, encode);
+            }).ToArray();
+            try
+            {
+                return await session.CompoundAsync(request.Tag, ct, operations);
+            }
+            catch when (session.IsRetired)
+            {
+                // Do not run another compound or session teardown on an uncertain connection.
+                await DisconnectV41Async();
+                throw;
+            }
+        }
+        finally
+        {
+            _rpcLock.Release();
+        }
+    }
+
     /// <summary>PUTROOTFH + LOOKUP path, then GETATTR.</summary>
     /// <remarks>Use <see cref="NfsV4Fattr.HasAttribute"/> to distinguish omitted attributes from returned default values.</remarks>
     public async Task<NfsV4Fattr> GetAttributesAsync(string path, CancellationToken ct)
@@ -192,7 +244,7 @@ public sealed class NfsV4Client : IAsyncDisposable
             ops.Add(MakeLookupOp(part));
         ops.Add(MakeOp(NfsV4Op.GetAttr, FileAttributes.Encode));
 
-        var resp = await CompoundAsync(new NfsV4CompoundRequest { Tag = "getattr", Operations = ops }, ct);
+        var resp = await MetadataCompoundAsync(new NfsV4CompoundRequest { Tag = "getattr", Operations = ops }, ct);
         EnsureCompoundOk(resp, "GETATTR");
 
         var attrResult = resp.Results[^1];
@@ -318,7 +370,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         foreach (var part in SplitPath(path))
             ops.Add(MakeLookupOp(part));
         ops.Add(MakeOp(NfsV4Op.GetFh));
-        var resolved = await CompoundAsync(new NfsV4CompoundRequest { Tag = "readdir-handle", Operations = ops }, ct);
+        var resolved = await MetadataCompoundAsync(new NfsV4CompoundRequest { Tag = "readdir-handle", Operations = ops }, ct);
         EnsureCompoundOk(resolved, "READDIR handle lookup");
         var handle = resolved.Results[^1].Data!.Opaque(128);
         if (handle.Length == 0)
@@ -333,7 +385,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         ulong cookie = 0;
         while (true)
         {
-            var response = await CompoundAsync(new NfsV4CompoundRequest
+            var response = await MetadataCompoundAsync(new NfsV4CompoundRequest
             {
                 Tag = "readdir",
                 Operations = [put, MakeReadDirOp(cookie, verifier)]
@@ -717,7 +769,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         {
             w.ULong(cookie);
             w.FixedBytes(verifier);
-            var max = (uint)Math.Min(_options.ReaddirCount, 1024 * 1024);
+            var max = (uint)Math.Min(_options.ReaddirCount, _v41?.MaxResultPayload ?? 1024 * 1024);
             w.UInt(max / 2);
             w.UInt(max);
             DirectoryAttributes.Encode(w);
@@ -1004,7 +1056,50 @@ public sealed class NfsV4Client : IAsyncDisposable
     }
 
     /// <inheritdoc />
-    public ValueTask DisposeAsync() => DisconnectAsync();
+    public ValueTask DisposeAsync() => _minorVersion == 1 ? DisposeV41Async() : DisconnectAsync();
+
+    private async ValueTask DisconnectV41Async()
+    {
+        Interlocked.Exchange(ref _v41, null);
+        var rpc = Interlocked.Exchange(ref _v41Rpc, null);
+        try
+        {
+            if (rpc is not null) await rpc.DisposeAsync();
+        }
+        finally
+        {
+            await DisconnectAsync();
+        }
+    }
+
+    private async ValueTask DisposeV41Async()
+    {
+        if (Interlocked.Exchange(ref _disposingV41, 1) != 0)
+            return;
+        if (!_rpcLock.Wait(0))
+        {
+            // Disposal must not wait indefinitely behind a running command.
+            await DisconnectV41Async();
+            return;
+        }
+        try
+        {
+            if (_v41 is { IsRetired: false } session)
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                try { await session.CloseAsync(deadline.Token); }
+                catch (Exception ex) when (ex is NfsException or IOException or SocketException or OperationCanceledException)
+                {
+                    _logger?.LogDebug("NFSv4.1 session cleanup did not complete before closing the connection.");
+                }
+            }
+        }
+        finally
+        {
+            try { await DisconnectV41Async(); }
+            finally { _rpcLock.Release(); }
+        }
+    }
 
     private sealed class Conn(Socket socket) : IAsyncDisposable
     {

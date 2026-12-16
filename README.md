@@ -9,7 +9,7 @@
 
 NfsSharp is a managed NFS client SDK for .NET. It provides asynchronous APIs for discovering exports, mounting an export, browsing directories, reading and writing files, managing links and attributes, and querying file-system capabilities without invoking native NFS command-line tools.
 
-The high-level `NfsClient` facade supports NFSv3 over TCP. The next release adds a [supported direct NFSv4.0 profile](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv40-profile) for specified `NfsV4Client` helpers over TCP with AUTH_SYS. The published 1.5.0 packages still designate v4.0 experimental. Public clients reject v4.1 and v4.2 without falling back to v4.0.
+The high-level `NfsClient` facade supports NFSv3 over TCP. The next release adds a [supported direct NFSv4.0 profile](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv40-profile) for specified `NfsV4Client` helpers over TCP with AUTH_SYS. The published 1.5.0 packages still designate v4.0 experimental. This source tree also has a distinct experimental v4.1 metadata path. v4.2 is rejected without falling back to another minor version.
 
 ## Packages
 
@@ -120,7 +120,7 @@ This list describes the NFSv3 surface. For v4.0, use the [direct client example]
 
 - NFSv3 over TCP is the primary supported protocol and the only protocol exposed by the high-level facade.
 - NFSv2 is not implemented.
-- NFSv4.0 supports a defined set of direct helpers with TCP/AUTH_SYS. CI tests Ubuntu 24.04 Linux kernel NFS and a Ganesha 4.3 MEM protocol fixture; the MEM results do not establish production Ganesha VFS permission parity. Raw COMPOUND is experimental. The v4.1 prototype is internal only, and v4.2 is unsupported.
+- NFSv4.0 supports a defined set of direct helpers with TCP/AUTH_SYS. CI tests Ubuntu 24.04 Linux kernel NFS and a Ganesha 4.3 MEM protocol fixture; the MEM results do not establish production Ganesha VFS permission parity. Raw COMPOUND is experimental. v4.1 currently permits only experimental direct metadata operations; v4.2 is unsupported.
 - NFSv4.0 has no automatic reconnect or replay, lease renewal or state reclaim, locks, delegations, callbacks, or RPCSEC_GSS. Connect a new client after transport loss and check any possibly applied write before retrying it.
 - End-to-end behavior depends on the server's export policy, identity mapping, firewall, rpcbind, and mountd configuration.
 - CI runs v3 and v4.0 integration suites against Ganesha and Ubuntu Linux kernel NFS, with the explicit fixture boundaries in the compatibility matrix.
