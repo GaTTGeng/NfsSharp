@@ -12,6 +12,7 @@ public sealed class NfsV40ConformanceTests
 {
     private delegate void Exchange(XdrReader request, XdrWriter response);
     private sealed record Op(uint Code, Action<XdrReader>? Args = null, Action<XdrWriter>? Result = null, uint Error = 0);
+    private sealed record PeerSession(Exchange[] Replies, Exchange? NoReply = null, bool ExpectClientClose = false);
 
     private static Exchange Call(string tag, params Op[] operations) => (r, w) =>
     {
@@ -63,7 +64,10 @@ public sealed class NfsV40ConformanceTests
             await exercise(client, ct);
         }, [SetId(), ConfirmId(), .. script]);
 
-    private static async Task Run(Func<NfsClientOptions, CancellationToken, Task> exercise, params Exchange[] script)
+    private static Task Run(Func<NfsClientOptions, CancellationToken, Task> exercise, params Exchange[] script) =>
+        RunSessions(exercise, new PeerSession(script));
+
+    private static async Task RunSessions(Func<NfsClientOptions, CancellationToken, Task> exercise, params PeerSession[] sessions)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var ct = timeout.Token;
@@ -74,23 +78,32 @@ public sealed class NfsV40ConformanceTests
 
         async Task ServeAsync()
         {
-            using (var pm = await listener.AcceptTcpClientAsync(ct))
+            foreach (var session in sessions)
             {
-                await Reply(pm.GetStream(), 100000, 2, 3, (r, w) =>
+                using (var pm = await listener.AcceptTcpClientAsync(ct))
                 {
-                    Assert.Equal(100003u, r.UInt());
-                    Assert.Equal(4u, r.UInt());
-                    Assert.Equal(6u, r.UInt());
-                    Assert.Equal(0u, r.UInt());
-                    w.UInt((uint)port);
-                });
+                    await Reply(pm.GetStream(), 100000, 2, 3, (r, w) =>
+                    {
+                        Assert.Equal(100003u, r.UInt());
+                        Assert.Equal(4u, r.UInt());
+                        Assert.Equal(6u, r.UInt());
+                        Assert.Equal(0u, r.UInt());
+                        w.UInt((uint)port);
+                    });
+                }
+                using var peer = await listener.AcceptTcpClientAsync(ct);
+                var stream = peer.GetStream();
+                foreach (var step in session.Replies)
+                    await Reply(stream, 100003, 4, 1, step);
+                if (session.NoReply is { } last)
+                    await Reply(stream, 100003, 4, 1, last, sendResponse: false);
+                if (session.ExpectClientClose)
+                    Assert.Equal(0, await stream.ReadAsync(new byte[1], ct));
             }
-            using var peer = await listener.AcceptTcpClientAsync(ct);
-            foreach (var step in script)
-                await Reply(peer.GetStream(), 100003, 4, 1, step);
         }
 
-        async Task Reply(NetworkStream stream, uint program, uint version, uint procedure, Exchange step)
+        async Task Reply(NetworkStream stream, uint program, uint version, uint procedure, Exchange step,
+            bool sendResponse = true)
         {
             var request = new XdrReader(await RpcRecordStream.ReceiveAsync(stream, ct));
             var xid = request.UInt();
@@ -112,6 +125,7 @@ public sealed class NfsV40ConformanceTests
             reply.UInt(0);
             step(request, reply);
             Assert.Equal(0, request.Remaining);
+            if (!sendResponse) return;
             var body = reply.ToArray();
             var marker = new byte[4];
             BinaryPrimitives.WriteUInt32BigEndian(marker, 0x80000000u | (uint)body.Length);
@@ -734,6 +748,78 @@ public sealed class NfsV40ConformanceTests
     Call("write-commit", PutFh, Write(Initial, 0),
         new(5, r => { r.ULong(); r.UInt(); }, w => w.ULong(12))),
     Close(Initial, 1));
+
+    [Fact]
+    public Task LostWriteReplyRequiresExplicitReconnectionAndIsNotReplayed()
+    {
+        byte[] contents = [];
+        var lostReply = Call("write-commit", PutFh, Write(Initial, 0), new(5, r =>
+        {
+            Assert.Equal(12UL, r.ULong());
+            Assert.Equal(2u, r.UInt());
+            contents = Payload;
+        }, w => w.ULong(11)));
+        var checkWrite = Call("read", Root, Export, Leaf, new(25, r =>
+        {
+            Assert.Equal(new byte[16], r.FixedBytes(16));
+            Assert.Equal(12UL, r.ULong());
+            Assert.Equal(2u, r.UInt());
+        }, w => { w.Bool(true); w.Opaque(contents); }));
+
+        return RunSessions(async (options, ct) =>
+        {
+            await using var first = await NfsV4Client.ConnectAsync("127.0.0.1", 0, options, ct);
+            var lost = await Assert.ThrowsAsync<NfsException>(() =>
+                first.OpenWriteCloseAsync("/export/file", 12, Payload, NfsWriteStableHow.FileSync, ct));
+            Assert.Contains("Truncated RPC record", lost.Message);
+            Assert.Null(lost.Status); // Neither an NFS reply nor evidence the write did not happen.
+            var retired = await Assert.ThrowsAsync<NfsException>(() => first.GetAttributesAsync("/export/file", ct));
+            Assert.Contains("not established", retired.Message);
+
+            await using var second = await NfsV4Client.ConnectAsync("127.0.0.1", 0, options, ct);
+            Assert.Equal(Payload, await second.ReadAsync("/export/file", 12, 2, ct));
+        }, new PeerSession([SetId(), ConfirmId(), Open(false, false)], lostReply),
+           new PeerSession([SetId(), ConfirmId(), checkWrite]));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task InterruptingAnInFlightCompoundRetiresItsConnection(bool byCaller)
+    {
+        var requestReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var noReply = Call("getattr", Root, new(9, FileMask, _ => requestReceived.SetResult()));
+        return RunSessions(async (options, ct) =>
+        {
+            var configured = options with { CommandTimeout = TimeSpan.FromMilliseconds(byCaller ? 30000 : 1000) };
+            await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 0, configured, ct);
+            using var caller = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var outstanding = client.GetAttributesAsync("/", caller.Token);
+            await requestReceived.Task.WaitAsync(ct);
+            if (byCaller)
+            {
+                await caller.CancelAsync();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => outstanding);
+            }
+            else
+            {
+                var timedOut = await Assert.ThrowsAsync<NfsException>(() => outstanding);
+                Assert.Contains("timed out", timedOut.Message);
+                Assert.IsAssignableFrom<OperationCanceledException>(timedOut.InnerException);
+            }
+            var retired = await Assert.ThrowsAsync<NfsException>(() => client.GetAttributesAsync("/", ct));
+            Assert.Contains("not established", retired.Message);
+        }, new PeerSession([SetId(), ConfirmId()], noReply, ExpectClientClose: true));
+    }
+
+    [Fact]
+    public Task AlreadyCanceledCompoundLeavesTheConnectionUsable() => Session(async (client, ct) =>
+    {
+        using var caller = new CancellationTokenSource();
+        await caller.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetAttributesAsync("/", caller.Token));
+        Assert.Empty(await client.ReadDirAsync("/export", ct));
+    }, DirectoryPage());
 
     [Theory]
     [InlineData("unexpected")]
