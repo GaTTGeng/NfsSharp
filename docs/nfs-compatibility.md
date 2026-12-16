@@ -212,11 +212,11 @@ Dispatch is attempted at most once, even for reads. The metadata fixture uses a 
 
 The experimental direct profile requires explicit minor version 2, `EnableExperimentalNfsV42 = true`, and `PortmapPort = 0` with TCP/AUTH_SYS. It shares the v4.1-style single-slot session and documented basic direct helpers; no raw COMPOUND, automatic replay, or version downgrade is available. The [internal v4.2 session tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) require Linux kernel NFS and Ganesha VFS to accept minor version 2 and reject minor version 1. The session requests operation fencing in EXCHANGE_ID; only an explicit INVAL during registration permits one same-version retry without that optional bit.
 
-The [range integration tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) exercise real opens and close, allocation and retained file size, neighboring data, hole reads, and SEEK results. `SeekExtentAsync` exposes the wire EOF flag. `SeekAsync.IsHole` instead reports a hole located before EOF. Beyond EOF, Linux returns NXIO while Ganesha VFS translates it to EOF. COPY and CLONE still fail locally even after opting in. Below minor version 2 all five helpers remain **gated**.
+The [range integration tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) exercise real opens and close, allocation and retained file size, neighboring data, hole reads, and SEEK results. `SeekExtentAsync` exposes the wire EOF flag. `SeekAsync.IsHole` instead reports a hole located before EOF. The test requires NXIO when the requested starting offset is beyond EOF. COPY and CLONE still fail locally even after opting in. Below minor version 2 all five helpers remain **gated**.
 
 | Operation | Public API | Local evidence | Not verified |
 | --- | --- | --- | --- |
-| SEEK | `SeekAsync`, `SeekExtentAsync` | Experimental: read-open state, data and hole offsets, backend-specific EOF outcome. | Additional filesystems, storage types and server versions. |
+| SEEK | `SeekAsync`, `SeekExtentAsync` | Experimental: read-open state, data and hole offsets, NXIO beyond EOF. | Additional filesystems, storage types and server versions. |
 | ALLOCATE | `AllocateAsync` | Experimental: write-open state, file growth and zero readback on the tested fixtures. | Storage exhaustion and durable reservation guarantees across failures. |
 | DEALLOCATE | `DeallocateAsync` | Experimental: write-open state, retained size, zeroed hole and unchanged adjacent data. | Additional filesystems, server versions and failure boundaries. |
 | COPY | `CopyAsync` | Gate and argument order | State IDs, short or failed copies, destination contents and cross-server limits. |

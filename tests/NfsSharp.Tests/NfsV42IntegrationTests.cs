@@ -98,20 +98,9 @@ public sealed class NfsV42IntegrationTests
 
             Assert.Equal(((ulong)block, true), await client.SeekAsync(file, 0, seekHole: true, ct));
             Assert.Equal((2UL * block, false), await client.SeekExtentAsync(file, block, seekHole: false, ct));
-            switch (Environment.GetEnvironmentVariable("NFSSHARP_NFSV42_BACKEND"))
-            {
-                case "linux-kernel":
-                    var beyondEof = await Assert.ThrowsAsync<NfsException>(() =>
-                        client.SeekExtentAsync(file, allocated.Size + 1, seekHole: false, ct));
-                    Assert.Equal(NfsV4Status.Nxio, beyondEof.Status);
-                    break;
-                case "ganesha-vfs":
-                    // Ganesha VFS translates lseek's ENXIO into successful EOF.
-                    Assert.True((await client.SeekExtentAsync(file, allocated.Size + 1, seekHole: false, ct)).EndOfFile);
-                    break;
-                default:
-                    throw new InvalidOperationException("The NFSv4.2 fixture must name its backend.");
-            }
+            var beyondEof = await Assert.ThrowsAsync<NfsException>(() =>
+                client.SeekExtentAsync(file, allocated.Size + 1, seekHole: false, ct));
+            Assert.Equal(NfsV4Status.Nxio, beyondEof.Status);
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.AllocateAsync(file, ulong.MaxValue, 2, ct));
             await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => client.DeallocateAsync(file, 0, 0, ct));
             await Assert.ThrowsAsync<NfsException>(() => client.CopyAsync(file, 0, file, 0, 1, ct));
