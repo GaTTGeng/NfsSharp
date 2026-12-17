@@ -8,6 +8,7 @@ namespace NfsSharp.Client;
 internal sealed class RpcSecGssSession
 {
     private readonly NfsClientOptions _options;
+    private readonly uint _nfsMajorVersion;
     private readonly ILogger? _logger;
     internal SemaphoreSlim MechanismLock { get; } = new(1, 1);
     // ReSharper disable once ChangeFieldTypeToSystemThreadingLock
@@ -20,8 +21,11 @@ internal sealed class RpcSecGssSession
     private uint _nextSeqNum = 1;
     private bool _disposed;
 
-    internal RpcSecGssSession(NfsClientOptions options)
+    internal RpcSecGssSession(NfsClientOptions options, uint nfsMajorVersion = NfsRpcConstants.VerNfs)
     {
+        if (nfsMajorVersion is not (3 or 4))
+            throw new ArgumentOutOfRangeException(nameof(nfsMajorVersion));
+        _nfsMajorVersion = nfsMajorVersion;
         _options = options;
         _logger = options.Logger;
         _callSlots = new SemaphoreSlim(options.MaxOutstandingRpcCallsPerConnection);
@@ -151,7 +155,7 @@ internal sealed class RpcSecGssSession
         try
         {
             if (context is not null)
-                await rpcClient.CallRpcSecGssContextAsync(RpcSecGssProc.Destroy, context.ContextHandle, [], ct);
+                await rpcClient.CallRpcSecGssContextAsync(RpcSecGssProc.Destroy, context.ContextHandle, [], ct, _nfsMajorVersion);
         }
         finally
         {
@@ -221,7 +225,7 @@ internal sealed class RpcSecGssSession
             return new RpcSecGssCallRecord(
                 xid,
                 seqNum,
-                context.Service,
+                AttemptService(context.Service, program, version, procedure, gssProc),
                 RpcSecGssConstants.DefaultQop,
                 _contextGeneration,
                 program,
@@ -474,10 +478,22 @@ internal sealed class RpcSecGssSession
             EnsureContextAvailable();
             var context = _context!;
             if (record.ContextGeneration != _contextGeneration ||
-                context.Service != record.Service)
+                AttemptService(context.Service, record.Program, record.Version, record.Procedure, record.GssProc) !=
+                    record.Service)
                 throw new NfsException($"RPCSEC_GSS context changed while processing a call ({record}).");
             return context;
         }
+    }
+
+    private RpcSecGssService AttemptService(RpcSecGssService service, uint program, uint version,
+        uint procedure, RpcSecGssProc operation)
+    {
+        // RFC 2203 §§5.3 and 5.4: the v4 NULLPROC teardown has no arguments
+        // or result. Keep its GSS header and reply MICs, with no payload wrapping.
+        // The established service still protects every ordinary data call.
+        return _nfsMajorVersion == 4 && version == 4 && program == NfsRpcConstants.ProgNfs &&
+               procedure == 0 && operation == RpcSecGssProc.Destroy
+            ? RpcSecGssService.None : service;
     }
 
     private void EnsureContextAvailable()
@@ -547,7 +563,8 @@ internal sealed class RpcSecGssSession
                     controlProcedure,
                     contextHandle,
                     arguments.ToArray(),
-                    ct);
+                    ct,
+                    _nfsMajorVersion);
 
                 // The RPC envelope verifier is part of context establishment and must survive
                 // decoding so the final seq_window can be authenticated before publishing state.

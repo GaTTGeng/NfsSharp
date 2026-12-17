@@ -232,23 +232,29 @@ internal sealed class RpcClient : IRpcCallClient, IAsyncDisposable
         RpcSecGssProc controlProcedure,
         byte[] contextHandle,
         byte[] arguments,
-        CancellationToken ct)
+        CancellationToken ct,
+        uint nfsMajorVersion)
     {
+        if (nfsMajorVersion is not (3 or 4))
+            throw new ArgumentOutOfRangeException(nameof(nfsMajorVersion));
         if (controlProcedure == RpcSecGssProc.Destroy)
         {
             if (arguments.Length != 0)
                 throw new ArgumentException("RPCSEC_GSS_DESTROY has no procedure arguments.", nameof(arguments));
 
-            return (await CallOnceReplyAsync(
+            var destroyed = await CallOnceReplyAsync(
                 await RequireHealthyConnectionAsync(ct),
                 NfsRpcConstants.ProgNfs,
-                NfsRpcConstants.VerNfs,
+                nfsMajorVersion,
                 procedure: 0,
                 arguments,
                 ct,
                 controlProcedure: null,
                 controlContextHandle: null,
-                dataGssProcedure: RpcSecGssProc.Destroy)).Reply;
+                dataGssProcedure: RpcSecGssProc.Destroy);
+            if (nfsMajorVersion == 4 && destroyed.Body.Remaining != 0)
+                throw new NfsException("Unexpected body in the authenticated RPCSEC_GSS_DESTROY reply.");
+            return destroyed.Reply;
         }
 
         if (controlProcedure is not (RpcSecGssProc.Init or RpcSecGssProc.ContinueInit))
@@ -257,7 +263,7 @@ internal sealed class RpcClient : IRpcCallClient, IAsyncDisposable
         return (await CallOnceReplyAsync(
             await RequireHealthyConnectionAsync(ct),
             NfsRpcConstants.ProgNfs,
-            NfsRpcConstants.VerNfs,
+            nfsMajorVersion,
             procedure: 0,
             arguments,
             ct,

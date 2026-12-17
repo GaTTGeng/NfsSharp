@@ -365,17 +365,22 @@ public class RpcSecGssTests
         Assert.True(mechanism.Disposed);
     }
 
-    [Fact]
-    public async Task DestroyAsync_SendsAuthenticatedDestroyBeforeDisposingMechanism()
+    [Theory]
+    [InlineData(3u, RpcSecGssService.None)]
+    [InlineData(4u, RpcSecGssService.None)]
+    [InlineData(4u, RpcSecGssService.Integrity)]
+    [InlineData(4u, RpcSecGssService.Privacy)]
+    public async Task DestroyAsync_SendsAuthenticatedDestroyBeforeDisposingMechanism(
+        uint version, RpcSecGssService service)
     {
         var mechanism = new FakeGssMechanism();
         var options = new NfsClientOptions
         {
             GssMechanism = mechanism,
-            GssService = RpcSecGssService.None,
+            GssService = service,
             MaxRetries = 0,
         };
-        var session = CreateEstablishedSession(mechanism, RpcSecGssService.None);
+        var session = CreateEstablishedSession(mechanism, service, version);
         var reply = new XdrWriter();
         reply.UInt(1); // XID
         reply.UInt(1); // REPLY
@@ -389,8 +394,11 @@ public class RpcSecGssTests
         await session.DestroyAsync(rpc, CancellationToken.None);
 
         var frame = ReadCallFrames(stream.Written).Single();
-        for (var i = 0; i < 6; i++)
+        for (var i = 0; i < 3; i++)
             frame.UInt();
+        Assert.Equal(100003u, frame.UInt());
+        Assert.Equal(version, frame.UInt());
+        Assert.Equal(0u, frame.UInt());
         Assert.Equal((uint)RpcSecGssFlavor.Gss, frame.UInt());
         var credential = new XdrReader(frame.Opaque());
         Assert.Equal(RpcSecGssConstants.Version, credential.UInt());
@@ -403,6 +411,17 @@ public class RpcSecGssTests
         Assert.NotEmpty(frame.Opaque());
         Assert.Empty(frame.ReadRemainingBytes());
         Assert.True(mechanism.Disposed);
+    }
+
+    [Theory]
+    [InlineData(RpcSecGssService.Integrity)]
+    [InlineData(RpcSecGssService.Privacy)]
+    public void V42OrdinaryNullAndCompoundKeepTheEstablishedSecurityService(RpcSecGssService service)
+    {
+        using var mechanism = new FakeGssMechanism();
+        var session = CreateEstablishedSession(mechanism, service, 4);
+        Assert.Equal(service, session.BeginDataCall(1, 100003, 4, 0).Service);
+        Assert.Equal(service, session.BeginDataCall(2, 100003, 4, 1).Service);
     }
 
     [Fact]
@@ -1169,8 +1188,10 @@ public class RpcSecGssTests
         Assert.Contains("sequence number MIC mismatch", ex.Message);
     }
 
-    [Fact]
-    public async Task EstablishAsync_SendsRfc2203InitAndVerifiesSeqWindowMic()
+    [Theory]
+    [InlineData(3u)]
+    [InlineData(4u)]
+    public async Task EstablishAsync_SendsRfc2203InitAndVerifiesSeqWindowMic(uint version)
     {
         var mechanism = new FakeGssMechanism();
         var seqWindow = 16u;
@@ -1189,19 +1210,19 @@ public class RpcSecGssTests
             GssService = RpcSecGssService.None,
         };
         await using var rpc = new RpcClient(stream, options);
-        var session = new RpcSecGssSession(options);
+        var session = new RpcSecGssSession(options, version);
 
         await session.EstablishAsync("server.example", rpc, CancellationToken.None);
 
         Assert.True(session.IsEstablished);
         Assert.Equal(RpcSecGssService.None, mechanism.ServiceAtInitiation);
-        Assert.Equal(1u, session.BeginDataCall(2, 100003, 3, 0).SeqNum);
+        Assert.Equal(1u, session.BeginDataCall(2, 100003, version, 0).SeqNum);
         var call = ReadCallFrames(stream.Written).Single();
         Assert.Equal(1u, call.UInt()); // XID
         Assert.Equal(0u, call.UInt()); // CALL
         Assert.Equal(2u, call.UInt()); // RPC version
         Assert.Equal(100003u, call.UInt());
-        Assert.Equal(3u, call.UInt());
+        Assert.Equal(version, call.UInt());
         Assert.Equal(0u, call.UInt());
         Assert.Equal((uint)RpcSecGssFlavor.Gss, call.UInt());
         var credential = new XdrReader(call.Opaque());
@@ -1217,8 +1238,10 @@ public class RpcSecGssTests
         Assert.Equal(0, call.Remaining);
     }
 
-    [Fact]
-    public async Task EstablishAsync_ContinuesWithReturnedHandleAndToken()
+    [Theory]
+    [InlineData(3u)]
+    [InlineData(4u)]
+    public async Task EstablishAsync_ContinuesWithReturnedHandleAndToken(uint version)
     {
         var mechanism = new FakeGssMechanism
         {
@@ -1253,7 +1276,7 @@ public class RpcSecGssTests
             CommandTimeout = TimeSpan.FromSeconds(2),
         };
         await using var rpc = new RpcClient(stream, options);
-        var session = new RpcSecGssSession(options);
+        var session = new RpcSecGssSession(options, version);
 
         await session.EstablishAsync("server.example", rpc, CancellationToken.None);
 
@@ -1261,12 +1284,15 @@ public class RpcSecGssTests
         Assert.Empty(mechanism.ServerTokens[1]);
         var calls = ReadCallFrames(stream.Written);
         Assert.Equal(2, calls.Count);
+        for (var i = 0; i < 4; i++)
+            calls[0].UInt();
+        Assert.Equal(version, calls[0].UInt());
         var continuation = calls[1];
         Assert.Equal(2u, continuation.UInt()); // XID
         Assert.Equal(0u, continuation.UInt()); // CALL
         Assert.Equal(2u, continuation.UInt()); // RPC version
         Assert.Equal(100003u, continuation.UInt());
-        Assert.Equal(3u, continuation.UInt());
+        Assert.Equal(version, continuation.UInt());
         Assert.Equal(0u, continuation.UInt()); // NULLPROC
         Assert.Equal((uint)RpcSecGssFlavor.Gss, continuation.UInt());
         var credential = new XdrReader(continuation.Opaque());
@@ -1453,14 +1479,15 @@ public class RpcSecGssTests
 
     private static RpcSecGssSession CreateEstablishedSession(
         FakeGssMechanism mechanism,
-        RpcSecGssService service = RpcSecGssService.Integrity)
+        RpcSecGssService service = RpcSecGssService.Integrity,
+        uint version = 3)
     {
         var options = new NfsClientOptions
         {
             GssMechanism = mechanism,
             GssService = service,
         };
-        var session = new RpcSecGssSession(options);
+        var session = new RpcSecGssSession(options, version);
         session.InstallContext(NewContext(mechanism, service));
         return session;
     }
@@ -1482,6 +1509,113 @@ public class RpcSecGssTests
             fixture.Raw(body);
         return RpcReplyParser.DecodeAccepted(fixture.ToArray(), record.Xid);
     }
+
+    [Fact]
+    public async Task PrivateV42AuthenticatesBeforeOpeningAndDestroysNfsBeforeGss()
+    {
+        var mechanism = new FakeGssMechanism();
+        var options = PrivateV42Options(mechanism);
+        var sessionId = new byte[16];
+        const uint window = 16;
+        using var stream = new ContextReplyStream(
+            ContextReply(1, (uint)RpcSecGssFlavor.Gss, FakeGssMechanism.Mac(UIntBytes(window), 0),
+                ContextHandle, 0, 0, window, []),
+            Secured(2, "ExchangeId", (42u, w =>
+            {
+                w.ULong(7); w.UInt(1); w.UInt(0x10000); w.UInt(0);
+                w.ULong(0); w.Opaque([]); w.Opaque([]); w.UInt(0);
+            })),
+            Secured(3, "CreateSession", (43u, w =>
+            {
+                w.FixedBytes(sessionId); w.UInt(1); w.UInt(0);
+                for (var channel = 0; channel < 2; channel++)
+                    foreach (var word in new uint[] { 0, 65536, 65536, 4096, 16, 1, 0 })
+                        w.UInt(word);
+            })),
+            Secured(4, "fresh-client", (53u, w =>
+            {
+                w.FixedBytes(sessionId);
+                foreach (var word in new uint[] { 1, 0, 0, 0, 0 })
+                    w.UInt(word);
+            }), (58u, _ => { })),
+            Secured(5, "DestroySession", (44u, _ => { })),
+            Secured(6, "DestroyClientId", (57u, _ => { })),
+            Secured(7, null));
+
+        var session = await NfsV42AuthenticatedSession.OpenAsync("server.example", stream, options, CancellationToken.None);
+        await session.DisposeAsync();
+        await session.DisposeAsync();
+        Assert.True(mechanism.Disposed);
+
+        var frames = ReadCallFrames(stream.Written);
+        Assert.Equal(7, frames.Count);
+        uint[] firstOps = [0, 42, 43, 53, 44, 57, 0];
+        for (var i = 0; i < frames.Count; i++)
+        {
+            var call = frames[i];
+            Assert.Equal((uint)i + 1, call.UInt());
+            Assert.Equal(0u, call.UInt());
+            Assert.Equal(2u, call.UInt());
+            Assert.Equal(100003u, call.UInt());
+            Assert.Equal(4u, call.UInt());
+            Assert.Equal(i is 0 or 6 ? 0u : 1u, call.UInt());
+            Assert.Equal((uint)RpcSecGssFlavor.Gss, call.UInt());
+            var credential = new XdrReader(call.Opaque());
+            Assert.Equal(1u, credential.UInt());
+            Assert.Equal((uint)(i == 0 ? RpcSecGssProc.Init : i == 6 ? RpcSecGssProc.Destroy : RpcSecGssProc.Data),
+                credential.UInt());
+            call.UInt(); call.SkipOpaque();
+            if (i is > 0 and < 6)
+            {
+                call.Str();
+                Assert.Equal(2u, call.UInt());
+                Assert.InRange(call.UInt(), 1u, 2u);
+                Assert.Equal(firstOps[i], call.UInt());
+            }
+        }
+
+        static byte[] Secured(uint xid, string? tag, params (uint Number, Action<XdrWriter> Encode)[] ops)
+        {
+            var writer = new XdrWriter();
+            writer.UInt(xid); writer.UInt(1); writer.UInt(0);
+            writer.UInt((uint)RpcSecGssFlavor.Gss);
+            writer.Opaque(FakeGssMechanism.Mac(UIntBytes(xid - 1), 0));
+            writer.UInt(0);
+            if (tag is not null)
+            {
+                writer.UInt(0);
+                writer.Str(tag.PadRight((tag.Length + 3) & ~3));
+                writer.UInt((uint)ops.Length);
+                foreach (var op in ops)
+                {
+                    writer.UInt(op.Number); writer.UInt(0); op.Encode(writer);
+                }
+            }
+            return writer.ToArray();
+        }
+    }
+
+    [Fact]
+    public async Task PrivateV42FailedGssSetupSendsNoNfsOperations()
+    {
+        var mechanism = new FakeGssMechanism();
+        using var stream = new ContextReplyStream(ContextReply(1, (uint)RpcSecGssFlavor.Gss,
+            [0x11], ContextHandle, 0, 0, 16, []));
+        await Assert.ThrowsAnyAsync<NfsException>(() => NfsV42AuthenticatedSession.OpenAsync(
+            "server.example", stream, PrivateV42Options(mechanism), CancellationToken.None));
+        Assert.Single(ReadCallFrames(stream.Written));
+        Assert.True(mechanism.Disposed);
+    }
+
+    private static NfsClientOptions PrivateV42Options(FakeGssMechanism mechanism) =>
+        new()
+        {
+            EnableExperimentalNfsV42 = true,
+            PortmapPort = 0,
+            GssMechanism = mechanism,
+            GssService = RpcSecGssService.None,
+            CommandTimeout = TimeSpan.FromSeconds(2)
+        };
 
     private static byte[] ContextReply(
         uint xid,

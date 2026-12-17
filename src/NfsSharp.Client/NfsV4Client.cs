@@ -47,6 +47,16 @@ public sealed class NfsV4Client : IAsyncDisposable
         new Random().NextBytes(_clientVerifier);
     }
 
+    // The enclosing authenticated session owns teardown; this view only issues file operations.
+    internal static NfsV4Client BorrowAuthenticatedV42(
+        NfsClientOptions options, RpcClient rpc, NfsV41Session session) =>
+        new(IPAddress.Loopback, options, 2)
+        {
+            _v41 = session,
+            _v41Rpc = rpc,
+            _clientId = session.ClientId,
+        };
+
     private static void RequireV40(uint minorVersion)
     {
         if (minorVersion is 1 or 2)
