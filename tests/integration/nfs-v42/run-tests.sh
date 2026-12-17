@@ -15,6 +15,7 @@ dotnet test tests/NfsSharp.Tests/NfsSharp.Tests.csproj -c Release \
 python3 tests/integration/require-trx.py 'NFSv4.2 session baseline' "$results/nfs-v42.trx" \
     NfsSharp.Tests.NfsV42IntegrationTests.QueriesReadOnlyAccessAndReadsLiteralDanglingSymlink \
     NfsSharp.Tests.NfsV42IntegrationTests.ReadsOptionalAttributePresenceWithoutRequestingSecurityLabels \
+    NfsSharp.Tests.NfsV42IntegrationTests.PreservesFileIdentityAndBytesAfterRemovingHardLinkAlias \
     NfsSharp.Tests.NfsV42IntegrationTests.SetsFileSizeAndReadsTruncatedAndZeroExtendedData \
     NfsSharp.Tests.NfsV42IntegrationTests.ObservesCompetingLockDenialAndVerifiedRelease \
     NfsSharp.Tests.NfsV42IntegrationTests.ReadsMetadataOnMinorTwoAndReleasesTheSession \
