@@ -11,5 +11,5 @@ dotnet test tests/NfsSharp.Tests/NfsSharp.Tests.csproj -c Release \
     --results-directory "$results" 2>&1 | tee "$results/test-console.log"
 python3 tests/integration/require-trx.py 'Linux NFSv4.2 Kerberos' "$results/nfs-v42-kerberos.trx" \
     NfsSharp.Tests.NfsV42KerberosIntegrationTests.Krb5WritesCommitsAndReads \
-    NfsSharp.Tests.NfsV42KerberosIntegrationTests.Krb5iWritesCommitsAndReads \
+    NfsSharp.Tests.NfsV42KerberosIntegrationTests.Krb5iConfirmsSecInfoAndReadsCommittedBytes \
     NfsSharp.Tests.NfsV42KerberosIntegrationTests.AuthSysCannotReadKerberosExport | tee "$results/summary.txt"

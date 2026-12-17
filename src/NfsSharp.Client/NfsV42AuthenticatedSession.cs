@@ -71,6 +71,27 @@ internal sealed class NfsV42AuthenticatedSession : IAsyncDisposable
         return nfs.RequireKerberosSecInfoAsync(currentFileHandle, ct);
     }
 
+    // Resolve one known object on the same protected session before querying its handle.
+    internal async Task RequireKerberosSecInfoForRootFileAsync(string name, CancellationToken ct)
+    {
+        if (Volatile.Read(ref _closed) != 0 || _nfs is not { } nfs)
+            throw new ObjectDisposedException(nameof(NfsV42AuthenticatedSession));
+        NfsPathResolver.ValidateName(name);
+        var pinned = _rpc.RequireProtectedV4Kerberos();
+        var response = await nfs.CompoundAsync("kerberos-filehandle", ct,
+            (NfsV4Op.PutRootFh, null), (NfsV4Op.Lookup, w => w.Str(name)), (NfsV4Op.GetFh, null));
+        if (response.Status != NfsV4Status.Ok)
+            throw new NfsException("Could not get the protected filehandle for SECINFO_NO_NAME.", response.Status);
+        if (_rpc.RequireProtectedV4Kerberos() != pinned)
+            throw new NfsException("The protected Kerberos context changed during filehandle lookup.");
+
+        var result = response.Results[^1].Data!;
+        var handle = result.Opaque(128);
+        if (handle.Length == 0 || result.Remaining != 0)
+            throw new NfsException("The protected GETFH did not return one usable filehandle.");
+        await RequireKerberosSecInfoAsync(handle, ct);
+    }
+
     private NfsV4Client Files() =>
         Volatile.Read(ref _closed) == 0 && _files is { } files
             ? files
