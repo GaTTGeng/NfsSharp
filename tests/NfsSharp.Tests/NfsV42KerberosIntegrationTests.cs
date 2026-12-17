@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using NfsSharp.Client;
 using NfsSharp.Protocol;
+using Xunit.Abstractions;
 
 namespace NfsSharp.Tests;
 
@@ -17,15 +18,15 @@ public sealed class NfsV42KerberosFactAttribute : FactAttribute
 }
 
 [Trait("Category", "NfsV42Kerberos")]
-public sealed class NfsV42KerberosIntegrationTests
+public sealed class NfsV42KerberosIntegrationTests(ITestOutputHelper output)
 {
     [NfsV42KerberosFact]
     public Task Krb5WritesCommitsAndReads() =>
         VerifyRoundTripAsync(RpcSecGssService.None, "/krb5.bin");
 
     [NfsV42KerberosFact]
-    public Task Krb5iWritesCommitsAndReads() =>
-        VerifyRoundTripAsync(RpcSecGssService.Integrity, "/krb5i.bin");
+    public Task Krb5iConfirmsSecInfoAndReadsCommittedBytes() =>
+        VerifyRoundTripAsync(RpcSecGssService.Integrity, "/krb5i.bin", requireProtectedSecInfo: true);
 
     [NfsV42KerberosFact]
     public async Task AuthSysCannotReadKerberosExport()
@@ -51,7 +52,7 @@ public sealed class NfsV42KerberosIntegrationTests
         CommandTimeout = TimeSpan.FromSeconds(8)
     };
 
-    private static async Task VerifyRoundTripAsync(RpcSecGssService service, string file)
+    private async Task VerifyRoundTripAsync(RpcSecGssService service, string file, bool requireProtectedSecInfo = false)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var payload = "NFSv4.2 Kerberos committed fixture bytes"u8.ToArray();
@@ -68,6 +69,13 @@ public sealed class NfsV42KerberosIntegrationTests
         await reader.ConnectAsync(IPAddress.Loopback, 2049, timeout.Token);
         using var readerMechanism = new KerberosGssMechanism();
         await using var reopened = await OpenAsync(reader, readerMechanism, service, timeout.Token);
+        if (requireProtectedSecInfo)
+        {
+            Assert.Equal(RpcSecGssService.Integrity, service);
+            Assert.Equal("/krb5i.bin", file);
+            await reopened.RequireKerberosSecInfoForRootFileAsync("krb5i.bin", timeout.Token);
+            output.WriteLine("SECINFO_NO_NAME confirmed Kerberos V5 integrity with QOP 0 on the krb5i readback file.");
+        }
         Assert.Equal(payload, await reopened.ReadAsync(file, (uint)payload.Length, timeout.Token));
     }
 
