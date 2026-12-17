@@ -406,6 +406,9 @@ public static class NfsV4Attr
     // NFSv4.2
     public const uint XattrSupport = 75;
     public const uint SeekHoleData = 77;
+    public const uint SpaceFreed = 78;
+    public const uint ChangeAttrType = 79;
+    public const uint SecLabel = 80;
 }
 // ReSharper restore UnusedMember.Global
 
