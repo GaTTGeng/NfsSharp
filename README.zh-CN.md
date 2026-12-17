@@ -8,7 +8,7 @@
 
 NfsSharp 是一个面向 .NET 的托管 NFS 客户端 SDK。它提供异步 API，可用于发现导出目录、挂载导出、浏览目录、读写文件、管理链接和属性，以及查询文件系统能力，无需调用本机 NFS 命令行工具。
 
-高层 `NfsClient` 支持[基于 TCP 的 NFSv3](docs/nfs-compatibility.md#supported-nfsv3-profile)。下一版本将分别正式支持 `NfsV4Client` 的 [NFSv4.0](docs/nfs-compatibility.md#supported-nfsv40-profile) 和 [NFSv4.1](docs/nfs-compatibility.md#supported-nfsv41-profile) 指定直连操作，连接限定为 TCP 和 AUTH_SYS。已发布的 1.5.0 包中 v4.0 仍是实验功能，公开 v4.1 和 v4.2 尚未启用。下一版本也将正式支持[限定范围的 NFSv4.2 直连操作](docs/nfs-compatibility.md#supported-nfsv42-profile)。在 .NET 10 上使用 TCP、AUTH_SYS 和 `PortmapPort = 0`，显式选择小版本 2，无需再开启旧的实验选项。
+高层 `NfsClient` 支持[基于 TCP 的 NFSv3](docs/nfs-compatibility.md#supported-nfsv3-profile)。2.0.0 也正式支持 `NfsV4Client` 文档列出的 [NFSv4.0](docs/nfs-compatibility.md#supported-nfsv40-profile)、[NFSv4.1](docs/nfs-compatibility.md#supported-nfsv41-profile) 和[限定范围的 NFSv4.2](docs/nfs-compatibility.md#supported-nfsv42-profile) 直连操作，连接限定为 TCP 和 AUTH_SYS。使用 .NET 10 和 `PortmapPort = 0`，显式选择小版本 2，无需开启旧的实验选项。
 
 ## NuGet 包
 
@@ -19,7 +19,7 @@ NfsSharp 是一个面向 .NET 的托管 NFS 客户端 SDK。它提供异步 API�
 
 大多数应用只需要安装 `NfsSharp.Client`，它会传递引用 `NfsSharp.Protocol`。
 
-1.5.0 修复了 NFSv4.0 客户端注册、文件创建、有状态写入和目录分页问题。如果应用内联了 `NfsV4Attr` 中的文件 ID、文件计数或时间戳常量，请重新编译。验证范围和版本详情请参阅[兼容性矩阵](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md)和[更新日志](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/CHANGELOG.md)。
+从 1.5.0 升级时，须先将应用迁移至 .NET 10。1.5.0 中 v4.0 仍是实验功能，公开 v4.1 和 v4.2 尚未启用。升级说明请参阅[更新日志](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/CHANGELOG.md)。
 
 ## 环境要求
 

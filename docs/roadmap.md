@@ -1,6 +1,6 @@
 # NfsSharp Roadmap
 
-NfsSharp is a managed NFS SDK for .NET applications that need direct protocol access without invoking native NFS tools at runtime. NFSv3 over TCP remains the main facade. The next release includes separate scoped direct [NFSv4.0](nfs-compatibility.md#supported-nfsv40-profile) and [NFSv4.1](nfs-compatibility.md#supported-nfsv41-profile) profiles. The [limited NFSv4.2 profile](nfs-compatibility.md#supported-nfsv42-profile) is verified separately. Raw COMPOUND remains experimental.
+NfsSharp is a managed NFS SDK for .NET applications that need direct protocol access without invoking native NFS tools at runtime. NFSv3 over TCP remains the main facade. Version 2.0.0 includes separate scoped direct [NFSv4.0](nfs-compatibility.md#supported-nfsv40-profile) and [NFSv4.1](nfs-compatibility.md#supported-nfsv41-profile) profiles. The [limited NFSv4.2 profile](nfs-compatibility.md#supported-nfsv42-profile) is verified separately. Raw COMPOUND remains experimental.
 
 > This document records delivery intent and acceptance criteria, not release dates or a compatibility guarantee. GitHub milestones and issues are the source of truth for work assignment. The [compatibility matrix](nfs-compatibility.md) is the source of truth for supported behavior.
 
