@@ -62,6 +62,15 @@ internal sealed class NfsV42AuthenticatedSession : IAsyncDisposable
     internal Task<byte[]> ReadAsync(string path, uint count, CancellationToken ct) =>
         Files().ReadAsync(path, 0, count, ct);
 
+    // Explicit advisory query on an already-known current filehandle. This
+    // does not select credentials, handle WRONGSEC, or authorize another call.
+    internal Task RequireKerberosSecInfoAsync(ReadOnlyMemory<byte> currentFileHandle, CancellationToken ct)
+    {
+        if (Volatile.Read(ref _closed) != 0 || _nfs is not { } nfs)
+            throw new ObjectDisposedException(nameof(NfsV42AuthenticatedSession));
+        return nfs.RequireKerberosSecInfoAsync(currentFileHandle, ct);
+    }
+
     private NfsV4Client Files() =>
         Volatile.Read(ref _closed) == 0 && _files is { } files
             ? files

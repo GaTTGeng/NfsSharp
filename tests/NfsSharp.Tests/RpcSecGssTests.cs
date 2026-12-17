@@ -11,7 +11,7 @@ namespace NfsSharp.Tests;
 /// RPCSEC_GSS credential layout, per-attempt sequence numbers, and reply-verifier fail-closed checks.
 /// Uses a deterministic fake mechanism whose MIC depends on both data and QOP.
 /// </summary>
-public class RpcSecGssTests
+public partial class RpcSecGssTests
 {
     [Fact]
     public void Session_DisposesConfiguredMechanismAfterOwnershipIsAcquired()
@@ -1931,7 +1931,7 @@ public class RpcSecGssTests
         IRpcSecGssMicResultMechanism,
         IRpcSecGssMechanismCapabilities, IRpcSecGssPrivacyMechanism
     {
-        public byte[] MechanismOid => [0x2A];
+        public byte[] MechanismOid { get; init; } = [0x2A];
         public bool IsEstablished { get; set; } = true;
         public int EstablishOnContinueCall { get; init; } = 1;
         public bool RequireEstablishedForVerification { get; init; }

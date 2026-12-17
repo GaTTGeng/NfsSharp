@@ -8,7 +8,7 @@ namespace NfsSharp.Client;
 /// An NFSv4.1-style forechannel session on an exclusive RPC connection without retries.
 /// The caller owns the transport. No backchannel or recovery of prior state.
 /// </summary>
-internal sealed class NfsV41Session
+internal sealed partial class NfsV41Session
 {
     private const int AuthSysEnvelopeAllowance = 512;
     private const int SequenceAndCompoundWords = 12;
@@ -65,7 +65,12 @@ internal sealed class NfsV41Session
         }
     }
 
-    internal async Task<NfsV4CompoundResponse> CompoundAsync(string tag, CancellationToken ct,
+    internal Task<NfsV4CompoundResponse> CompoundAsync(string tag, CancellationToken ct,
+        params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations) =>
+        CompoundCoreAsync(tag, ct, null, operations);
+
+    private async Task<NfsV4CompoundResponse> CompoundCoreAsync(string tag, CancellationToken ct,
+        Action? verifyProtectedContext,
         params (NfsV4Op Op, Action<XdrWriter>? Encode)[] operations)
     {
         ct.ThrowIfCancellationRequested();
@@ -80,7 +85,9 @@ internal sealed class NfsV41Session
         for (var i = 0; i < operations.Length; i++)
         {
             var (op, encode) = operations[i];
-            if (!IsSupportedOperation(op))
+            if (!IsSupportedOperation(op) &&
+                !(verifyProtectedContext is not null && _minorVersion == 2 && i == 1 &&
+                  operations is [(NfsV4Op.Putfh, _), (NfsV4Op.SecInfoNoName, _)]))
                 throw new NfsException($"NFSv4.{_minorVersion} operation {op} is not available in this session.");
             cacheReply |= NeedsCachedReply(op);
             expected[i + 1] = op;
@@ -99,6 +106,11 @@ internal sealed class NfsV41Session
         {
             if (_closed)
                 throw new NfsException($"NFSv4.{_minorVersion} session is closed.");
+            if (verifyProtectedContext is not null)
+            {
+                ct.ThrowIfCancellationRequested();
+                verifyProtectedContext();
+            }
             return await _slot.ExecuteOnceAsync(DispatchAsync, ct);
         }
         finally
