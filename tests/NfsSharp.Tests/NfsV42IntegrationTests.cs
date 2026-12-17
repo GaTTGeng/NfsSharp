@@ -26,6 +26,40 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
     };
 
     [NfsV42IntegrationFact]
+    public async Task SetsFileSizeAndReadsTruncatedAndZeroExtendedData()
+    {
+        const int truncated = 37;
+        const int extended = 101;
+        var written = Enumerable.Range(1, 76).Select(value => (byte)value).ToArray();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        var ct = timeout.Token;
+        await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
+        {
+            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+        }, ct);
+        var name = $"set-size-{Guid.NewGuid():N}.bin";
+        var path = $"/writable/{name}";
+        await client.CreateAsync("/writable", name, NfsV4FType.Reg, NfsSetAttributes.FileDefault, ct);
+        Assert.Equal(written.Length, await client.OpenWriteCloseAsync(path, 0, written, NfsWriteStableHow.FileSync, ct));
+
+        await client.SetV42FileSizeAsync(path, truncated, ct);
+        var shrunk = await client.GetAttributesAsync(path, ct);
+        Assert.True(shrunk.HasAttribute(NfsV4Attr.Size));
+        Assert.Equal((ulong)truncated, shrunk.Size);
+        Assert.Equal(written[..truncated], await client.ReadAsync(path, 0, extended + 1, ct));
+
+        await client.SetV42FileSizeAsync(path, extended, ct);
+        var grown = await client.GetAttributesAsync(path, ct);
+        Assert.True(grown.HasAttribute(NfsV4Attr.Size));
+        Assert.Equal((ulong)extended, grown.Size);
+        byte[] expected = [.. written[..truncated], .. new byte[extended - truncated]];
+        Assert.Equal(expected, await client.ReadAsync(path, 0, extended + 1, ct));
+
+        await client.RemoveAsync("/writable", name, ct);
+        // On failure the disposable fixture owns cleanup.
+    }
+
+    [NfsV42IntegrationFact]
     public async Task ObservesCompetingLockDenialAndVerifiedRelease()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));

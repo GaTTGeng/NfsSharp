@@ -456,6 +456,40 @@ public sealed class NfsV4Client : IAsyncDisposable
         }, ct);
     }
 
+    internal Task SetV42FileSizeAsync(string path, ulong size, CancellationToken ct)
+    {
+        RequireV42("SETATTR size");
+        var ops = MakeParentLookupOps(path, out var name);
+        ops.Add(MakeOpenOp(name, NfsV4OpenShareAccess.Write, NfsV4OpenShareDeny.None));
+        return WithOpenFileAsync(ops, async (put, state) =>
+        {
+            var response = await HelperCompoundAsync(new NfsV4CompoundRequest
+            {
+                Tag = "set-size",
+                Operations = [put, MakeOp(NfsV4Op.SetAttr, w => EncodeSetSize(w, state, size))]
+            }, ct);
+            EnsureCompoundOk(response, "SETATTR size");
+            VerifySetSizeResult(response.Results[1].Data!);
+            return 0;
+        }, ct);
+    }
+
+    internal static void EncodeSetSize(XdrWriter writer, NfsV4StateId state, ulong size)
+    {
+        state.Encode(writer);
+        NfsV4Bitmap.Of(NfsV4Attr.Size).Encode(writer);
+        writer.UInt(sizeof(ulong));
+        writer.ULong(size);
+    }
+
+    internal static void VerifySetSizeResult(XdrReader result)
+    {
+        var masks = NfsV4Bitmap.Decode(result).Masks;
+        if (masks.Length == 0 || masks[0] != (1u << (int)NfsV4Attr.Size) ||
+            masks.Skip(1).Any(mask => mask != 0) || result.Remaining != 0)
+            throw new NfsException("SETATTR did not confirm exactly the requested size attribute.");
+    }
+
     private async Task<T> WithOpenFileAsync<T>(List<NfsV4Operation> ops,
         Func<NfsV4Operation, NfsV4StateId, Task<T>> operation, CancellationToken ct)
     {
