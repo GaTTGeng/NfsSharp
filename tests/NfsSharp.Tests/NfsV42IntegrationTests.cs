@@ -122,6 +122,34 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
     }
 
     [NfsV42IntegrationFact]
+    public async Task CreatesLiteralDanglingSymlinkAndRemovesOnlyItsName()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        var ct = timeout.Token;
+        await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
+        {
+            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+        }, ct);
+        var directory = $"symlink-{Guid.NewGuid():N}";
+        var parent = $"/writable/{directory}";
+        const string name = "alias";
+        var path = $"{parent}/{name}";
+        byte[] target = "absent.literal"u8.ToArray();
+        await client.CreateAsync("/writable", directory, NfsV4FType.Dir, NfsSetAttributes.DirectoryDefault, ct);
+        Assert.NotEmpty(await client.CreateV42SymbolicLinkAsync(parent, name, target, ct));
+
+        var info = await client.GetAttributesAsync(path, ct);
+        Assert.True(info.HasAttribute(NfsV4Attr.Type));
+        Assert.Equal(NfsV4FType.Lnk, info.Type);
+        Assert.Equal(target, await client.ReadLinkAsync(path, ct));
+
+        await client.RemoveAsync(parent, name, ct);
+        var missing = await Assert.ThrowsAsync<NfsException>(() => client.ReadLinkAsync(path, ct));
+        Assert.Equal(NfsV4Status.NoEnt, missing.Status);
+        await client.RemoveAsync("/writable", directory, ct);
+    }
+
+    [NfsV42IntegrationFact]
     public async Task QueriesReadOnlyAccessAndReadsLiteralDanglingSymlink()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));

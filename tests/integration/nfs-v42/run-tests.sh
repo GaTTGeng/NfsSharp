@@ -18,6 +18,7 @@ python3 tests/integration/require-trx.py 'NFSv4.2 session baseline' "$results/nf
     NfsSharp.Tests.NfsV42IntegrationTests.PreservesFileIdentityAndBytesAfterRemovingHardLinkAlias \
     NfsSharp.Tests.NfsV42IntegrationTests.SetsFileSizeAndReadsTruncatedAndZeroExtendedData \
     NfsSharp.Tests.NfsV42IntegrationTests.ObservesCompetingLockDenialAndVerifiedRelease \
+    NfsSharp.Tests.NfsV42IntegrationTests.CreatesLiteralDanglingSymlinkAndRemovesOnlyItsName \
     NfsSharp.Tests.NfsV42IntegrationTests.ReadsMetadataOnMinorTwoAndReleasesTheSession \
     NfsSharp.Tests.NfsV42IntegrationTests.TheIsolatedFixtureRejectsMinorOne \
     NfsSharp.Tests.NfsV42IntegrationTests.OptInVerifiesSpaceReservationAndSparseExtentReadback \
