@@ -26,6 +26,35 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
     };
 
     [NfsV42IntegrationFact]
+    public async Task ObservesCompetingLockDenialAndVerifiedRelease()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+        var ct = timeout.Token;
+        var options = Options with
+        {
+            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+        };
+        await using var first = await NfsV4Client.ConnectAsync("127.0.0.1", 2, options, ct);
+        await using var second = await NfsV4Client.ConnectAsync("127.0.0.1", 2, options, ct);
+        var name = $"lock-{Guid.NewGuid():N}.bin";
+        var path = $"/writable/{name}";
+        await first.CreateAsync("/writable", name, NfsV4FType.Reg, NfsSetAttributes.FileDefault, ct);
+        var range = new NfsV41LockRange(0, 16);
+
+        Assert.Null(await first.WithV42WriteLockAsync(path, range, async held =>
+        {
+            Assert.NotNull(await second.TestV42WriteLockAsync(path, range, held));
+            Assert.NotNull(await second.WithV42WriteLockAsync(path, range,
+                _ => throw new InvalidOperationException("A competing lock was unexpectedly granted."), held));
+        }, ct));
+
+        Assert.Null(await second.TestV42WriteLockAsync(path, range, ct));
+        Assert.Null(await second.WithV42WriteLockAsync(path, range, _ => Task.CompletedTask, ct));
+        await first.RemoveAsync("/writable", name, ct);
+        // On failure the disposable fixture owns cleanup; don't touch an uncertain lock.
+    }
+
+    [NfsV42IntegrationFact]
     public async Task QueriesReadOnlyAccessAndReadsLiteralDanglingSymlink()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));

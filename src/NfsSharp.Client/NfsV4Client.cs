@@ -821,6 +821,103 @@ public sealed class NfsV4Client : IAsyncDisposable
         ? NfsV4Bitmap.Of(NfsV4Attr.SpaceFreed, NfsV4Attr.ChangeAttrType, NfsV4Attr.SecLabel)
         : NfsV4Bitmap.Of(NfsV4Attr.SpaceFreed, NfsV4Attr.ChangeAttrType);
 
+    internal async Task<NfsV41LockDenied?> TestV42WriteLockAsync(
+        string path, NfsV41LockRange range, CancellationToken ct)
+    {
+        RequireV42("LOCKT");
+        var owner = new NfsV41LockOwner(_clientId, Guid.NewGuid().ToByteArray());
+        var operations = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
+        foreach (var part in SplitPath(path))
+            operations.Add(MakeLookupOp(part));
+        operations.Add(MakeOp(NfsV4Op.Lockt,
+            w => NfsV41LockWire.EncodeTest(w, NfsV41LockType.Write, range, owner)));
+        var response = await HelperCompoundAsync(new NfsV4CompoundRequest
+        {
+            Tag = "lock-test", Operations = operations
+        }, ct);
+        return DecodeLockOutcome(response, NfsV4Op.Lockt, "LOCKT");
+    }
+
+    // Scope one nonblocking range to a new owner and the OPEN that created it.
+    internal Task<NfsV41LockDenied?> WithV42WriteLockAsync(
+        string path, NfsV41LockRange range, Func<CancellationToken, Task> whileHeld, CancellationToken ct)
+    {
+        RequireV42("LOCK");
+        ArgumentNullException.ThrowIfNull(whileHeld);
+        if (!range.IsValid)
+            throw new ArgumentOutOfRangeException(nameof(range));
+        var owner = new NfsV41LockOwner(_clientId, Guid.NewGuid().ToByteArray());
+        var operations = MakeParentLookupOps(path, out var name);
+        operations.Add(MakeOpenOp(name, NfsV4OpenShareAccess.Write, NfsV4OpenShareDeny.None));
+        return WithOpenFileAsync<NfsV41LockDenied?>(operations, async (put, openState) =>
+        {
+            var acquired = await HelperCompoundAsync(new NfsV4CompoundRequest
+            {
+                Tag = "lock",
+                Operations = [put, MakeOp(NfsV4Op.Lock,
+                    w => NfsV41LockWire.EncodeFirstLock(w, NfsV41LockType.Write, range, openState, owner))]
+            }, ct);
+            if (DecodeLockOutcome(acquired, NfsV4Op.Lock, "LOCK") is { } denial)
+                return denial;
+
+            var lockState = NfsV4StateId.Decode(acquired.Results[^1].Data!);
+            var primaryFailed = true;
+            try
+            {
+                await whileHeld(ct);
+                primaryFailed = false;
+                return null;
+            }
+            finally
+            {
+                try
+                {
+                    // A retired session cannot issue another request. Do not try
+                    // to release or reclaim this state through any replacement.
+                    if (_v41 is { IsRetired: false })
+                    {
+                        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                        var unlocked = await HelperCompoundAsync(new NfsV4CompoundRequest
+                        {
+                            Tag = "unlock",
+                            Operations = [put, MakeOp(NfsV4Op.Locku,
+                                w => NfsV41LockWire.EncodeUnlock(w, NfsV41LockType.Write, range, lockState))]
+                        }, cleanup.Token);
+                        EnsureCompoundOk(unlocked, "LOCKU");
+                        var unlockedState = NfsV4StateId.Decode(unlocked.Results[^1].Data!);
+                        var released = await HelperCompoundAsync(new NfsV4CompoundRequest
+                        {
+                            Tag = "free-lock-state",
+                            Operations = [MakeOp(NfsV4Op.FreeStateId,
+                                w => NfsV41LockWire.EncodeFreeStateId(w, unlockedState))]
+                        }, cleanup.Token);
+                        EnsureCompoundOk(released, "FREE_STATEID");
+                    }
+                    else if (!primaryFailed)
+                    {
+                        throw new NfsException("Cannot verify lock cleanup after losing the session.");
+                    }
+                }
+                catch
+                {
+                    try { await RetireConnectionAsync(); }
+                    catch { /* Preserve the operation or cleanup failure. */ }
+                    if (!primaryFailed) throw;
+                }
+            }
+        }, ct);
+    }
+
+    private static NfsV41LockDenied? DecodeLockOutcome(
+        NfsV4CompoundResponse response, NfsV4Op expected, string operation)
+    {
+        if (response.Status == NfsV4Status.Denied &&
+            response.Results.Count != 0 && response.Results[^1].Op == expected)
+            return NfsV41LockDenied.Decode(response.Results[^1].Data!);
+        EnsureCompoundOk(response, operation);
+        return null;
+    }
+
     private void RequireV42(string operation)
     {
         if (_minorVersion != 2)

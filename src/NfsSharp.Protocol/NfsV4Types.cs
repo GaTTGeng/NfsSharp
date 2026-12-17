@@ -485,7 +485,9 @@ public sealed class NfsV4CompoundResponse
                 Status = status,
                 // SETATTR is a struct, not a success-only union. Its result can report a
                 // partially applied attribute bitmap even when the operation fails.
-                Data = op == NfsV4Op.Copy && status == NfsV4Status.OffloadNoReqs
+                Data = (op is NfsV4Op.Lock or NfsV4Op.Lockt) && status == NfsV4Status.Denied
+                    ? CaptureLockDenied(reader)
+                    : op == NfsV4Op.Copy && status == NfsV4Status.OffloadNoReqs
                     ? CaptureCopyRequirements(reader)
                     : status == NfsV4Status.Ok || op == NfsV4Op.SetAttr
                         ? CaptureOperationResult(op, reader, last, expected is not null)
@@ -570,6 +572,13 @@ public sealed class NfsV4CompoundResponse
                     CaptureBool(writer, reader);
                     CaptureULong(writer, reader);
                     break;
+                case NfsV4Op.Lock when requestKnown:
+                case NfsV4Op.Locku when requestKnown:
+                    CaptureStateId(writer, reader);
+                    break;
+                case NfsV4Op.Lockt when requestKnown:
+                case NfsV4Op.FreeStateId when requestKnown:
+                    break;
                 case NfsV4Op.ReadPlus when requestKnown:
                     NfsV42ReadPlusResult.Decode(reader, writer);
                     break;
@@ -639,6 +648,13 @@ public sealed class NfsV4CompoundResponse
         CaptureBool(writer, reader);
         CaptureULong(writer, reader);
         CaptureULong(writer, reader);
+    }
+
+    private static XdrReader CaptureLockDenied(XdrReader reader)
+    {
+        var writer = new XdrWriter();
+        NfsV41LockDenied.Decode(reader).Encode(writer);
+        return new XdrReader(writer.ToArray());
     }
 
     private static void CaptureStateId(XdrWriter writer, XdrReader reader)
