@@ -295,6 +295,9 @@ internal sealed class RpcClient : IRpcCallClient, IAsyncDisposable
     internal async ValueTask DisposeActiveConnectionForTestingAsync() =>
         await RequireActiveConnection().DisposeAsync();
 
+    internal (uint Generation, RpcSecGssService Service) RequireProtectedV4Kerberos() =>
+        _gssSession.RequireProtectedV4Kerberos();
+
     internal int PendingCallCountForTesting => _activeConnection?.PendingCallCount ?? 0;
     internal int PendingCallHighWaterMarkForTesting => _activeConnection?.PendingCallHighWaterMark ?? 0;
 
