@@ -23,7 +23,7 @@ public sealed class NfsV42ReflinkTests
         await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, new NfsClientOptions
         {
             UserId = 2001, GroupId = 2001, PortmapPort = 0, UsePrivilegedSourcePort = false,
-            EnableExperimentalNfsV42 = true, CommandTimeout = TimeSpan.FromSeconds(5), MaxRetries = 0
+            CommandTimeout = TimeSpan.FromSeconds(5), MaxRetries = 0
         }, ct);
         var directory = $"clone-{Guid.NewGuid():N}";
         var parent = $"/writable/{directory}";

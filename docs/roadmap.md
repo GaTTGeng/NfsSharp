@@ -1,6 +1,6 @@
 # NfsSharp Roadmap
 
-NfsSharp is a managed NFS SDK for .NET applications that need direct protocol access without invoking native NFS tools at runtime. NFSv3 over TCP remains the main facade. The next release includes separate scoped direct [NFSv4.0](nfs-compatibility.md#supported-nfsv40-profile) and [NFSv4.1](nfs-compatibility.md#supported-nfsv41-profile) profiles. NFSv4.2 and raw COMPOUND do not inherit that support.
+NfsSharp is a managed NFS SDK for .NET applications that need direct protocol access without invoking native NFS tools at runtime. NFSv3 over TCP remains the main facade. The next release includes separate scoped direct [NFSv4.0](nfs-compatibility.md#supported-nfsv40-profile) and [NFSv4.1](nfs-compatibility.md#supported-nfsv41-profile) profiles. The [limited NFSv4.2 profile](nfs-compatibility.md#supported-nfsv42-profile) is verified separately. Raw COMPOUND remains experimental.
 
 > This document records delivery intent and acceptance criteria, not release dates or a compatibility guarantee. GitHub milestones and issues are the source of truth for work assignment. The [compatibility matrix](nfs-compatibility.md) is the source of truth for supported behavior.
 
@@ -110,7 +110,7 @@ Deliver by minor version, not as one broad NFSv4 claim:
 2. **v4.1:** EXCHANGE_ID, CREATE_SESSION, SEQUENCE, slot management, session recovery, and backchannel/callback strategy.
 3. **v4.2:** SEEK, ALLOCATE, DEALLOCATE, COPY, CLONE, and only the advanced operations whose state and error semantics have real-server evidence.
 
-Each minor-version issue must name supported operations, server(s), auth mode, recovery expectations, and explicit unsupported operations. The direct TCP/AUTH_SYS profiles promise explicit new-client connection, not automatic replay, lease reclaim, or a complete implementation of either minor version. Broader server, filesystem, recovery and authentication scenarios require separate evidence. v4.2 remains unsupported.
+Each minor-version issue must name supported operations, server(s), auth mode, recovery expectations, and explicit unsupported operations. The direct TCP/AUTH_SYS profiles promise explicit new-client connection, not automatic replay, lease reclaim, or a complete implementation of either minor version. Broader server, filesystem, recovery and authentication scenarios require separate evidence. v4.2 COPY, CLONE and other advanced features are outside the limited supported profile.
 
 ### M6 — Public SDK Hardening (cross-cutting)
 

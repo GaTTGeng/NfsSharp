@@ -1,6 +1,6 @@
 # Getting Started
 
-NfsSharp provides managed .NET APIs for NFSv3 export discovery, mounting, directory traversal, file I/O, metadata, and file-system capability queries without invoking native NFS command-line tools. The next release also covers selected direct NFSv4.0 and NFSv4.1 operations on .NET 10.
+NfsSharp provides managed .NET APIs for NFSv3 export discovery, mounting, directory traversal, file I/O, metadata, and file-system capability queries without invoking native NFS command-line tools. The next release also covers selected direct NFSv4.0, NFSv4.1, and NFSv4.2 operations on .NET 10.
 
 ## Install
 
@@ -146,6 +146,24 @@ Console.WriteLine($"Read {firstBytes.Length} bytes.");
 ```
 
 For an existing regular file, use `OpenWriteCloseAsync` with `NfsWriteStableHow.FileSync` and inspect the returned count. The anonymous `WriteAsync` helper is not available on v4.1. After connection loss create a new client; if a mutation might have succeeded, inspect the destination before deciding to retry. A new client does not reclaim the old state.
+
+## Use the direct NFSv4.2 client
+
+The next release's [limited v4.2 profile](nfs-compatibility.md#supported-nfsv42-profile) uses the same .NET 10, TCP 2049 and AUTH_SYS settings as the v4.1 example above. Select minor version 2 explicitly. The legacy opt-in is not needed.
+
+```csharp
+await using var client = await NfsV4Client.ConnectAsync(
+    "nfs.example.internal", minorVersion: 2, options, timeout.Token);
+
+var file = await client.GetAttributesAsync("/export/report.txt", timeout.Token);
+if (file.HasAttribute(NfsV4Attr.Size))
+    Console.WriteLine($"{file.Size} bytes");
+
+var firstBytes = await client.ReadAsync("/export/report.txt", offset: 0, count: 4096, timeout.Token);
+Console.WriteLine($"Read {firstBytes.Length} bytes.");
+```
+
+The profile includes the documented file and directory helpers plus ACCESS, READLINK, SEEK, ALLOCATE and DEALLOCATE. COPY and CLONE remain experimental. Do not assume automatic reconnect, mutation replay or session reclaim after a disconnect.
 
 ## Inspect write and commit results
 
