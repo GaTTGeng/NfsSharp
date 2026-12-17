@@ -349,6 +349,53 @@ public sealed class NfsV4Client : IAsyncDisposable
         EnsureCompoundOk(resp, "CREATE");
     }
 
+    // RFC 8881 §18.4: CREATE changes CURRENT_FH to the newly created object.
+    // GETFH verifies that object in the same compound; the target is never followed.
+    internal async Task<byte[]> CreateV42SymbolicLinkAsync(string directory, string name,
+        ReadOnlyMemory<byte> literalTarget, CancellationToken ct)
+    {
+        RequireV42("CREATE(NF4LNK)");
+        var create = MakeV42SymbolicLinkCreateOp(name, literalTarget.Span);
+        var operations = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
+        foreach (var part in SplitPath(directory))
+            operations.Add(MakeLookupOp(part));
+        operations.Add(create);
+        operations.Add(MakeOp(NfsV4Op.GetFh));
+        var response = await HelperCompoundAsync(new NfsV4CompoundRequest
+        {
+            Tag = "create-symlink",
+            Operations = operations
+        }, ct);
+        EnsureCompoundOk(response, "CREATE(NF4LNK)/GETFH");
+        var body = response.Results[^1].Data!;
+        var handle = body.Opaque(128);
+        if (handle.Length == 0 || body.Remaining != 0)
+            throw new NfsException("CREATE(NF4LNK) did not return a usable filehandle.");
+        return handle;
+    }
+
+    internal static NfsV4Operation MakeV42SymbolicLinkCreateOp(string name, ReadOnlySpan<byte> literalTarget)
+    {
+        ValidateName(name);
+        // This narrow profile only accepts a short literal sibling name.
+        if (literalTarget.Length is < 1 or > 128 || literalTarget.SequenceEqual("."u8) ||
+            literalTarget.SequenceEqual(".."u8))
+            throw new ArgumentException("Expected a short literal sibling target.", nameof(literalTarget));
+        foreach (var b in literalTarget)
+            if (!(b is >= (byte)'a' and <= (byte)'z' or >= (byte)'A' and <= (byte)'Z' or
+                  >= (byte)'0' and <= (byte)'9' or (byte)'.' or (byte)'_' or (byte)'-'))
+                throw new ArgumentException("Expected a literal ASCII sibling target.", nameof(literalTarget));
+        var target = literalTarget.ToArray();
+        return MakeOp(NfsV4Op.Create, w =>
+        {
+            w.UInt((uint)NfsV4FType.Lnk);
+            w.Opaque(target); // createtype4.linkdata comes before the object component
+            w.Str(name);
+            NfsV4Bitmap.Of().Encode(w);
+            w.UInt(0); // empty attribute values
+        });
+    }
+
     /// <summary>PUTROOTFH + LOOKUP dir, then REMOVE.</summary>
     public async Task RemoveAsync(string dirPath, string name, CancellationToken ct)
     {
