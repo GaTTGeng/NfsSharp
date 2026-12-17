@@ -32,7 +32,8 @@ Review commits since the previous release tag and prepare a focused release PR t
 - passes `dotnet restore NfsSharp.sln`;
 - passes `dotnet build NfsSharp.sln --configuration Release --no-restore`;
 - passes `dotnet test NfsSharp.sln --configuration Release --no-build --no-restore`;
-- passes `dotnet pack NfsSharp.sln --configuration Release --no-build --output artifacts/packages`.
+- passes `dotnet pack NfsSharp.sln --configuration Release --no-build --output artifacts/packages`;
+- passes `bash tests/verify-nfsv42-package-consumer.sh artifacts/packages` with independently restored, exact-version packages and no network calls in the consumer.
 
 For changes to NFSv3 wire behavior, mount/export handling, file operations, retries, caching, or compatibility claims, also run the Docker-backed integration suite in [the integration guide](../tests/integration/README.md) and tear down its fixture afterward.
 
@@ -90,7 +91,7 @@ gh release create $version --repo GaTTGeng/NfsSharp --title "NfsSharp $version" 
 
 For a normal tag-triggered release, the existing remote tag must point to the exact commit used by that run. For a manual `workflow_dispatch` release, this command creates and pushes the version tag at that exact commit if the tag is absent. It stops if an existing tag points elsewhere. Versions with a prerelease suffix such as `1.4.0-preview.1` are marked as prereleases on GitHub.
 
-Write release notes from the dated changelog section. Include an install command, a NuGet link for each package at the released version, concise user-facing highlights, and a link to the versioned `CHANGELOG.md`. When releasing the [NFSv4.0](nfs-compatibility.md#supported-nfsv40-profile) and [NFSv4.1](nfs-compatibility.md#supported-nfsv41-profile) profiles, describe their TCP/AUTH_SYS helpers and exclusions separately. Do not describe raw COMPOUND, automatic replay or reclaim, public v4.2, or v4 Kerberos as supported.
+Write release notes from the dated changelog section. Include an install command, a NuGet link for each package at the released version, concise user-facing highlights, and a link to the versioned `CHANGELOG.md`. When releasing the [NFSv4.0](nfs-compatibility.md#supported-nfsv40-profile), [NFSv4.1](nfs-compatibility.md#supported-nfsv41-profile) and [limited NFSv4.2](nfs-compatibility.md#supported-nfsv42-profile) profiles, describe their TCP/AUTH_SYS helpers and exclusions separately. For v4.2, list the supported helpers and the explicit .NET 10, minor version 2, AUTH_SYS and direct TCP settings. Keep COPY and CLONE experimental. Do not describe raw COMPOUND, automatic replay or reclaim, callbacks, v4 Kerberos or full NFSv4.2 conformance as supported.
 
 Verify the page and every package asset:
 

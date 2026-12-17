@@ -26,13 +26,47 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
     };
 
     [NfsV42IntegrationFact]
+    public async Task PublicV42ListsRenamesAndReadsWithoutLegacyOptIn()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        var ct = timeout.Token;
+        await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
+        {
+            UserId = 2001, GroupId = 2001, PortmapPort = 0
+        }, ct);
+        const string root = "/writable";
+        const string before = "before.bin";
+        const string after = "after.bin";
+        var name = $"public-{Guid.NewGuid():N}";
+        var directory = $"{root}/{name}";
+        byte[] expected = [0, 0x3a, 0x68, 0x92, 0xff];
+
+        await client.CreateAsync(root, name, NfsV4FType.Dir, NfsSetAttributes.DirectoryDefault, ct);
+        await client.CreateAsync(directory, before, NfsV4FType.Reg, NfsSetAttributes.FileDefault, ct);
+        Assert.Equal(expected.Length, await client.OpenWriteCloseAsync($"{directory}/{before}", 0, expected,
+            NfsWriteStableHow.FileSync, ct));
+        Assert.Equal(before, Assert.Single(await client.ReadDirAsync(directory, ct)).Name);
+        Assert.Contains(1u, await client.SecInfoAsync($"{directory}/{before}", ct)); // AUTH_SYS
+
+        await client.RenameAsync(directory, before, directory, after, ct);
+        Assert.Equal(after, Assert.Single(await client.ReadDirAsync(directory, ct)).Name);
+        Assert.Equal(expected, await client.ReadAsync($"{directory}/{after}", 0, (uint)expected.Length + 1, ct));
+
+        await client.RemoveAsync(directory, after, ct);
+        Assert.Empty(await client.ReadDirAsync(directory, ct));
+        await client.RemoveAsync(root, name, ct);
+        output.WriteLine("Public direct NFSv4.2 file and directory helpers passed without a legacy opt-in.");
+        // On failure the disposable fixture owns cleanup; do not retry mutations.
+    }
+
+    [NfsV42IntegrationFact]
     public async Task PreservesFileIdentityAndBytesAfterRemovingHardLinkAlias()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         var ct = timeout.Token;
         await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
         {
-            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+            UserId = 2001, GroupId = 2001, PortmapPort = 0
         }, ct);
         const string directory = "/writable";
         var source = $"link-{Guid.NewGuid():N}.bin";
@@ -68,7 +102,7 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
         var ct = timeout.Token;
         await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
         {
-            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+            UserId = 2001, GroupId = 2001, PortmapPort = 0
         }, ct);
         var name = $"set-size-{Guid.NewGuid():N}.bin";
         var path = $"/writable/{name}";
@@ -99,7 +133,7 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
         var ct = timeout.Token;
         var options = Options with
         {
-            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+            UserId = 2001, GroupId = 2001, PortmapPort = 0
         };
         await using var first = await NfsV4Client.ConnectAsync("127.0.0.1", 2, options, ct);
         await using var second = await NfsV4Client.ConnectAsync("127.0.0.1", 2, options, ct);
@@ -128,7 +162,7 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
         var ct = timeout.Token;
         await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
         {
-            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+            UserId = 2001, GroupId = 2001, PortmapPort = 0
         }, ct);
         var directory = $"symlink-{Guid.NewGuid():N}";
         var parent = $"/writable/{directory}";
@@ -156,7 +190,7 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
         var ct = timeout.Token;
         await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
         {
-            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+            UserId = 2001, GroupId = 2001, PortmapPort = 0
         }, ct);
         var query = NfsAccessMode.Read | NfsAccessMode.Modify;
         var result = await client.AccessAsync("/export/readonly-access.txt", query, ct);
@@ -173,7 +207,7 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
         var ct = timeout.Token;
         await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
         {
-            PortmapPort = 0, EnableExperimentalNfsV42 = true
+            PortmapPort = 0
         }, ct);
         switch (Environment.GetEnvironmentVariable("NFSSHARP_NFSV42_BACKEND"))
         {
@@ -230,7 +264,7 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
     }
 
     [NfsV42IntegrationFact]
-    public async Task OptInVerifiesSpaceReservationAndSparseExtentReadback()
+    public async Task VerifiesSpaceReservationAndSparseExtentReadback()
     {
         const int block = 4096;
         var data = Enumerable.Repeat((byte)0x53, 4 * block).ToArray();
@@ -238,7 +272,7 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
         var ct = timeout.Token;
         await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
         {
-            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+            UserId = 2001, GroupId = 2001, PortmapPort = 0
         }, ct);
 
         var directory = $"run-{Guid.NewGuid():N}";
@@ -304,7 +338,7 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
         var ct = timeout.Token;
         await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
         {
-            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+            UserId = 2001, GroupId = 2001, PortmapPort = 0
         }, ct);
         var directory = $"copy-{Guid.NewGuid():N}";
         var parent = $"/writable/{directory}";
@@ -368,7 +402,7 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
         var ct = timeout.Token;
         await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
         {
-            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+            UserId = 2001, GroupId = 2001, PortmapPort = 0
         }, ct);
         var directory = $"read-formats-{Guid.NewGuid():N}";
         var parent = $"/writable/{directory}";

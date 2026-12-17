@@ -7,8 +7,7 @@ using NfsSharp.Protocol;
 namespace NfsSharp.Client;
 
 /// <summary>
-/// Direct NFSv4 client for the documented v4.0 and v4.1 TCP/AUTH_SYS profiles.
-/// Limited NFSv4.2 operations are experimental and require an explicit opt-in.
+/// Direct NFSv4 client for the documented v4.0, v4.1, and limited v4.2 TCP/AUTH_SYS profiles.
 /// </summary>
 /// <remarks>Raw COMPOUND remains experimental. There is no automatic reconnect, replay, or lease recovery.</remarks>
 // Public methods expose the documented direct client API to external consumers.
@@ -68,8 +67,8 @@ public sealed class NfsV4Client : IAsyncDisposable
     /// <summary>Connect using AUTH_SYS. Set PortmapPort to zero for direct TCP port 2049.</summary>
     /// <remarks>
     /// Minor versions 1 and 2 require an explicit direct connection and manage one
-    /// session slot. Experimental minor version 2 additionally requires
-    /// <see cref="NfsClientOptions.EnableExperimentalNfsV42"/>. There is no minor-version fallback.
+    /// session slot. Set PortmapPort to zero and select minor version 2 explicitly
+    /// for the limited NFSv4.2 profile. There is no minor-version fallback.
     /// A positive <see cref="NfsClientOptions.CommandTimeout"/> bounds a v4.0 portmapper lookup.
     /// </remarks>
     // ReSharper disable once MemberCanBePrivate.Global
@@ -85,8 +84,6 @@ public sealed class NfsV4Client : IAsyncDisposable
             throw new NfsException($"Unsupported NFSv4 minor version: {minorVersion}.");
 
         options ??= NfsClientOptions.Default;
-        if (minorVersion == 2 && !options.EnableExperimentalNfsV42)
-            throw new NfsException("NFSv4.2 sessions are not supported without EnableExperimentalNfsV42. The client does not fall back.");
         options.Validate(allowDirectNfs: true);
         if (minorVersion != 0 && options.PortmapPort != 0)
             throw new NfsException($"NFSv4.{minorVersion} requires a direct connection: set PortmapPort to zero.");
@@ -802,7 +799,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         return Math.Min(count, (uint)(session.MaxResultPayload - envelopeAllowance));
     }
 
-    /// <summary>Find data or a hole in a sparse file on an experimental v4.2 connection.</summary>
+    /// <summary>Find data or a hole in a sparse file on a v4.2 connection.</summary>
     /// <remarks>IsHole identifies a hole found before EOF. Use <see cref="SeekExtentAsync"/> for the explicit EOF flag.</remarks>
     public async Task<(ulong Offset, bool IsHole)> SeekAsync(string path, ulong offset, bool seekHole, CancellationToken ct)
     {
@@ -810,7 +807,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         return (result.Offset, seekHole && !result.EndOfFile);
     }
 
-    /// <summary>Find the next data or hole and return the server's EOF flag (experimental v4.2).</summary>
+    /// <summary>Find the next data or hole and return the server's EOF flag on a v4.2 connection.</summary>
     public async Task<(ulong Offset, bool EndOfFile)> SeekExtentAsync(
         string path, ulong offset, bool seekHole, CancellationToken ct)
     {
@@ -834,11 +831,11 @@ public sealed class NfsV4Client : IAsyncDisposable
         }, ct);
     }
 
-    /// <summary>Reserve space in an existing file, extending it when needed (experimental v4.2).</summary>
+    /// <summary>Reserve space in an existing file, extending it when needed (v4.2).</summary>
     public Task AllocateAsync(string path, ulong offset, ulong length, CancellationToken ct) =>
         ChangeSpaceReservationAsync(path, offset, length, NfsV4Op.Allocate, ct);
 
-    /// <summary>Release space in a file range without truncating the file (experimental v4.2).</summary>
+    /// <summary>Release space in a file range without truncating the file (v4.2).</summary>
     public Task DeallocateAsync(string path, ulong offset, ulong length, CancellationToken ct) =>
         ChangeSpaceReservationAsync(path, offset, length, NfsV4Op.Deallocate, ct);
 
@@ -870,7 +867,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     }
 
     /// <summary>Query which requested classic ACCESS bits the server supports and grants.</summary>
-    /// <remarks>Experimental NFSv4.2 only. This query does not replace authorization of the actual operation.</remarks>
+    /// <remarks>NFSv4.2 only. This query does not replace authorization of the actual operation.</remarks>
     public async Task<(NfsAccessMode Supported, NfsAccessMode Granted)> AccessAsync(
         string path, NfsAccessMode requested, CancellationToken ct = default)
     {
@@ -894,7 +891,7 @@ public sealed class NfsV4Client : IAsyncDisposable
     }
 
     /// <summary>Read the unmodified target bytes of a symbolic link without following it.</summary>
-    /// <remarks>Experimental NFSv4.2 only. Returned bytes are never normalized or used as a lookup path.</remarks>
+    /// <remarks>NFSv4.2 only. Returned bytes are never normalized or used as a lookup path.</remarks>
     public async Task<byte[]> ReadLinkAsync(string path, CancellationToken ct = default)
     {
         RequireV42("READLINK");

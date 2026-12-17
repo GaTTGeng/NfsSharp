@@ -1,8 +1,8 @@
 # NFS Compatibility
 
-NfsSharp provides managed NFS protocol and client APIs for .NET. NFSv3 over TCP remains the main facade. The source tree has separate [NFSv4.0](#supported-nfsv40-profile) and [NFSv4.1](#supported-nfsv41-profile) profiles for the supported direct helpers. [Selected v4.2 operations](#nfsv42-advanced-operations) are experimental and require an explicit opt-in.
+NfsSharp provides managed NFS protocol and client APIs for .NET. [NFSv3 over TCP](#supported-nfsv3-profile) remains the main facade. The source tree has separate [NFSv4.0](#supported-nfsv40-profile) and [NFSv4.1](#supported-nfsv41-profile) profiles for the supported direct helpers. The [limited NFSv4.2 profile](#supported-nfsv42-profile) also supports its documented helpers.
 
-This matrix describes the current `net10.0` source tree for the next release. The published 1.5.0 packages retain their experimental v4.0 designation and do not enable public v4.1; the .NET 9 runs below are historical evidence. The NFSv3 and Linux MIT Kerberos compatibility scope is unchanged from 1.4.0.
+This matrix describes the current `net10.0` source tree for the next release. The published 1.5.0 packages retain their experimental v4.0 designation and do not enable public v4.1 or v4.2; the .NET 9 runs below are historical evidence. The NFSv3 and Linux MIT Kerberos compatibility scope is unchanged from 1.4.0.
 
 See the [roadmap](roadmap.md) for delivery order and the [GitHub milestones](https://github.com/GaTTGeng/NfsSharp/milestones) for live progress.
 
@@ -37,6 +37,7 @@ An implemented method without real-server verification remains partial or experi
 | ONC RPC record marking over TCP | **Partial** | M2/M3 |
 | AUTH_SYS credentials | **Partial** | M1/M2 |
 | Portmapper, export discovery, mount, and unmount | **Partial** | M1/M2 |
+| [NFSv3 TCP/AUTH_SYS profile](#supported-nfsv3-profile) | **Supported** for the listed baseline | M1/M2 |
 | NFSv3 metadata and path lookup | **Partial** | M1/M2 |
 | NFSv3 directory enumeration | **Partial** | M1/M2 |
 | NFSv3 file read, write, and commit | **Partial** | M1/M2/M3 |
@@ -45,10 +46,17 @@ An implemented method without real-server verification remains partial or experi
 | [Direct NFSv4.0 helper profile](#supported-nfsv40-profile) | **Supported** | M5 |
 | Raw NFSv4.0 COMPOUND | **Experimental** | M5 |
 | [Direct NFSv4.1 helper profile](#supported-nfsv41-profile) | **Supported** | M5 |
-| NFSv4.2 SEEK, ALLOCATE, DEALLOCATE, synchronous intra-server COPY, and CLONE | **Experimental**; explicit opt-in and backend-specific operation availability | M5 |
+| [Limited NFSv4.2 direct profile](#supported-nfsv42-profile) | **Supported** for the listed TCP/AUTH_SYS helpers | M5 |
+| NFSv4.2 synchronous intra-server COPY and CLONE | **Experimental**; backend-specific availability | M5 |
 | NFSv4.2 asynchronous offload, inter-server COPY, and other advanced operations | **Gated** or not yet exposed | M5 |
 | Multi-server interoperability matrix | **Partial** | M2/M7 |
 | IPv6 and additional transport support | **Research** | M7 |
+
+### Supported NFSv3 profile
+
+The .NET 10 `NfsClient` facade and direct `NfsV3Client` support NFSv3 over TCP with AUTH_SYS, using rpcbind and mountd to reach a known export. The baseline includes export discovery and mount/unmount, lookup and attributes, directory listing, ordinary file read/write/COMMIT, and creation, removal, or rename to an unused name within the export.
+
+Normal CI exercises the NFSv3 suite against isolated Ubuntu Linux kernel NFS and NFS-Ganesha MEM exports. MEM is protocol evidence, not a general guarantee for filesystem persistence or production access policy. Use numeric identities accepted by the export on a trusted network. The per-operation matrix below documents backend differences and remaining work, including replacement rename. The separate Linux MIT Kerberos profile remains partial; neither additional transports nor all possible NFSv3 server policies are implied.
 
 ## NFSv3 Behavior Matrix
 
@@ -79,11 +87,11 @@ The high-level `NfsClient` remains NFSv3-only. The following evidence covers spe
 | --- | --- | --- |
 | [4.0](#supported-nfsv40-profile) | **Supported** for the listed helpers within the TCP/AUTH_SYS profile. Raw COMPOUND remains **Experimental**. | [Scripted peer](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs), [real Ubuntu kernel and Ganesha MEM jobs](../tests/integration/README.md#experimental-nfsv40-fixture), and [kernel service restart](../tests/NfsSharp.Tests/NfsV40KernelRestartTests.cs). [Operation baseline #111](https://github.com/GaTTGeng/NfsSharp/issues/111), [support evidence #114](https://github.com/GaTTGeng/NfsSharp/issues/114). |
 | [4.1](#supported-nfsv41-profile) | **Supported** for the listed helpers within the TCP/AUTH_SYS profile. Raw COMPOUND and advanced features remain **Gated**. | [Filesystem, session and recovery evidence](#nfsv41-session-operations). [Session setup #92](https://github.com/GaTTGeng/NfsSharp/issues/92), [recovery #112](https://github.com/GaTTGeng/NfsSharp/issues/112). |
-| [4.2](#nfsv42-advanced-operations) | Limited **experimental** direct profile. Async offload and inter-server COPY are not enabled. | Separate Linux kernel and Ganesha VFS session, sparse-range, read-format and copy tests; Linux XFS native CLONE. [Per-operation validation #113](https://github.com/GaTTGeng/NfsSharp/issues/113). |
+| [4.2](#supported-nfsv42-profile) | **Supported** for the listed helpers. COPY and CLONE remain experimental; public async and inter-server offload are unavailable. | Separate Linux kernel and Ganesha VFS session, sparse-range, read-format and copy tests; Linux XFS native CLONE. [Per-operation validation #113](https://github.com/GaTTGeng/NfsSharp/issues/113). |
 
 **Implemented** means code exists, not that it can be called or is supported. Internal results do not remove a public gate. The NFSv3 Kerberos tests do not apply to any minor version of NFSv4.
 
-**Connection and raw request boundaries.** A v4.1 connection must be explicitly requested with direct TCP 2049. `ConnectAsync` rejects any later minor version before name resolution, port discovery or connection. On a v4.0 connection, `CompoundAsync` rejects a nonzero request minor version or any declared operation outside the [implemented result layouts](#nfsv40-operation-evidence) before transmitting. Raw COMPOUND is not enabled on a v4.1 session. Neither path downgrades the requested version.
+**Connection and raw request boundaries.** A v4.1 or v4.2 connection must be explicitly requested with direct TCP 2049. `ConnectAsync` rejects minor versions above 2 before name resolution, port discovery or connection. On a v4.0 connection, `CompoundAsync` rejects a nonzero request minor version or any declared operation outside the [implemented result layouts](#nfsv40-operation-evidence) before transmitting. Raw COMPOUND is not enabled on v4.1 or v4.2 sessions. None of these paths downgrades the requested version.
 
 The v4.1 profile requires [CREATE_SESSION channel negotiation](https://www.rfc-editor.org/rfc/rfc8881#section-18.36), session and slot state, and [SEQUENCE](https://www.rfc-editor.org/rfc/rfc8881#section-18.46) on session-bound calls. Those results do not establish support for additional operations or v4.2. Protocol model types alone do not provide a session.
 
@@ -208,19 +216,34 @@ Slot 0 has one owner at a time. Its first sequence ID is 1; a matching successfu
 
 Dispatch is attempted at most once, even for reads. The metadata fixture uses a bounded cancellation token and a single stream with retries disabled. A new client negotiates its own session rather than resetting the old slot. Automatic reconnect, transparent session re-establishment, multiple slots, callbacks and backchannels remain unavailable. The Linux service-restart test verifies only explicit new-client readback.
 
+### Supported NFSv4.2 profile
+
+The supported public profile is direct NFSv4.2 over TCP 2049 with AUTH_SYS on .NET 10. Pass minor version 2 explicitly and set `PortmapPort = 0`. The legacy `EnableExperimentalNfsV42` option remains available for source compatibility without an obsoletion warning; public direct connections behave the same for either value. NFSv3 and each NFSv4 minor version are selected separately. The client never switches versions automatically.
+
+CI verifies the listed helpers on .NET 10 against disposable Ubuntu Linux kernel NFS and NFS-Ganesha 4.3 VFS peers configured for minor version 2 only. Exports accept unprivileged source ports and the configured AUTH_SYS numeric identity. Paths resolve from the v4 pseudo-root. AUTH_SYS does not encrypt traffic or cryptographically authenticate users; use it on a trusted network. Other client operating systems, server versions and backing filesystems are outside the verified scope.
+
+| Supported scope | Public helpers |
+| --- | --- |
+| Directory and file attributes, listing and named security-flavor discovery | `GetAttributesAsync`, `ReadDirAsync`, `SecInfoAsync` |
+| Directory and guarded regular-file creation, bounded file I/O, rename to an unused name within the export, and removal | `CreateAsync`, `ReadAsync`, `OpenWriteCloseAsync`, `RenameAsync`, `RemoveAsync` |
+| Access and existing symlink inspection | `AccessAsync`, `ReadLinkAsync` |
+| Sparse extents and range allocation | `SeekAsync`, `SeekExtentAsync`, `AllocateAsync`, `DeallocateAsync` |
+
+Named `SecInfoAsync` reports security flavors; it does not change credentials or expose authenticated SECINFO_NO_NAME. `ReadLinkAsync` reads an existing link target; public link creation is not part of this profile. The public session uses one forechannel slot, without callbacks. Use `OpenWriteCloseAsync` with `FileSync` for verified bounded writes, rather than anonymous `WriteAsync`. A single `ReadAsync` call may return fewer bytes than requested. On a lost connection, create a new client and verify data before retrying any operation whose outcome is unknown. There is no automatic replay, state/session reclaim, v4.1+ raw COMPOUND, or public v4 Kerberos. Private locking, size changes, link creation and other advanced fixtures do not expand the public profile.
+
 ### NFSv4.2 advanced operations
 
 See the [NFSv4.2 verification matrix](nfsv42-conformance.md) for inherited requirements, feature dependencies and explicit backend evidence.
 
-The experimental direct profile requires explicit minor version 2, `EnableExperimentalNfsV42 = true`, and `PortmapPort = 0` with TCP/AUTH_SYS. It shares the v4.1-style single-slot session and documented basic direct helpers; no raw COMPOUND, automatic replay, or version downgrade is available. The [internal v4.2 session tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) require Linux kernel NFS and Ganesha VFS to accept minor version 2 and reject minor version 1. The session requests operation fencing in EXCHANGE_ID; only an explicit INVAL during registration permits one same-version retry without that optional bit.
+The [real v4.2 session tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) require Linux kernel NFS and Ganesha VFS to accept minor version 2 and reject minor version 1. The public namespace test connects without the legacy flag, creates and lists a directory entry, queries its security flavors, renames the file and reads back exact bytes before removal. The session requests operation fencing in EXCHANGE_ID; only an explicit INVAL during registration permits one same-version retry without that optional bit.
 
 The [range integration tests](../tests/NfsSharp.Tests/NfsV42IntegrationTests.cs) exercise real opens and close, allocation and retained file size, neighboring data, hole reads, and SEEK results. `SeekExtentAsync` exposes the wire EOF flag. `SeekAsync.IsHole` instead reports a hole located before EOF. The test requires NXIO when the requested starting offset is beyond EOF. Advanced helpers remain gated below minor version 2.
 
 | Operation | Public API | Local evidence | Not verified |
 | --- | --- | --- | --- |
-| SEEK | `SeekAsync`, `SeekExtentAsync` | Experimental: read-open state, data and hole offsets, NXIO beyond EOF. | Additional filesystems, storage types and server versions. |
-| ALLOCATE | `AllocateAsync` | Experimental: write-open state, file growth and zero readback on the tested fixtures. | Storage exhaustion and durable reservation guarantees across failures. |
-| DEALLOCATE | `DeallocateAsync` | Experimental: write-open state, retained size, zeroed hole and unchanged adjacent data. | Additional filesystems, server versions and failure boundaries. |
+| SEEK | `SeekAsync`, `SeekExtentAsync` | Supported: read-open state, data and hole offsets, NXIO beyond EOF. | Additional filesystems, storage types and server versions. |
+| ALLOCATE | `AllocateAsync` | Supported: write-open state, file growth and zero readback on the tested fixtures. | Storage exhaustion and durable reservation guarantees across failures. |
+| DEALLOCATE | `DeallocateAsync` | Supported: write-open state, retained size, zeroed hole and unchanged adjacent data. | Additional filesystems, server versions and failure boundaries. |
 | READ_PLUS | Internal only | Linux reconstructs the exact sparse file bytes. The packaged Ganesha VFS peer returns success and EOF but its extents omit written prefix bytes; ordinary READ proves those bytes were stored. Literal XDR fixtures separately cover whole-hole extents. | No public read path uses this response; Ganesha is incompatible for this operation in the tested package. |
 | IO_ADVISE | Internal only | Linux returns NOTSUPP. A literal response fixture verifies advice bitmap and read result framing. | No safe positive real-server result has been established; Ganesha VFS advisory calls are not enabled. |
 | COPY | `CopyAsync` | Experimental: synchronous same-server COPY, separate read/write OPEN state, exact Linux range readback with preserved neighboring bytes. Ganesha VFS returns NOTSUPP. A stability shortfall requires COMMIT with the same verifier. | Async and inter-server copy, other backends and cross-filesystem boundaries. |

@@ -165,7 +165,7 @@ public sealed record NfsClientOptions
     public TimeSpan CommandTimeout { get; init; } = TimeSpan.FromSeconds(30);
     public bool UsePrivilegedSourcePort { get; init; } = true;
     public int PortmapPort { get; init; } = 111;
-    /// <summary>Opt in to the experimental direct NFSv4.2 profile; requires minor version 2 and PortmapPort = 0.</summary>
+    /// <summary>Legacy option retained for source compatibility. Public direct NFSv4.2 connections no longer require it.</summary>
     public bool EnableExperimentalNfsV42 { get; init; }
     /// <summary>Client cap for NFSv3 READ transfer size.</summary>
     public int MaxReadSize { get; init; } = 128 * 1024;
