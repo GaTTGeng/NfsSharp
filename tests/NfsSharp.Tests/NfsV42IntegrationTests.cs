@@ -26,6 +26,39 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
     };
 
     [NfsV42IntegrationFact]
+    public async Task PreservesFileIdentityAndBytesAfterRemovingHardLinkAlias()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+        var ct = timeout.Token;
+        await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 2, Options with
+        {
+            UserId = 2001, GroupId = 2001, PortmapPort = 0, EnableExperimentalNfsV42 = true
+        }, ct);
+        const string directory = "/writable";
+        var source = $"link-{Guid.NewGuid():N}.bin";
+        var alias = source + ".alias";
+        var sourcePath = $"{directory}/{source}";
+        var aliasPath = $"{directory}/{alias}";
+        byte[] bytes = [0, 1, 0x7f, 0x80, 0xff, 0x42];
+        await client.CreateAsync(directory, source, NfsV4FType.Reg, NfsSetAttributes.FileDefault, ct);
+        Assert.Equal(bytes.Length, await client.OpenWriteCloseAsync(sourcePath, 0, bytes, NfsWriteStableHow.FileSync, ct));
+        var originalHandle = await client.GetV42FileHandleAsync(sourcePath, ct);
+
+        await client.LinkWithinV42DirectoryAsync(directory, source, alias, ct);
+        Assert.Equal(originalHandle, await client.GetV42FileHandleAsync(aliasPath, ct));
+        Assert.Equal(bytes, await client.ReadAsync(aliasPath, 0, (uint)bytes.Length + 1, ct));
+
+        await client.RemoveAsync(directory, alias, ct);
+        var missing = await Assert.ThrowsAsync<NfsException>(() => client.GetV42FileHandleAsync(aliasPath, ct));
+        Assert.Equal(NfsV4Status.NoEnt, missing.Status);
+        Assert.Equal(originalHandle, await client.GetV42FileHandleAsync(sourcePath, ct));
+        Assert.Equal(bytes, await client.ReadAsync(sourcePath, 0, (uint)bytes.Length + 1, ct));
+        await client.RemoveAsync(directory, source, ct);
+        output.WriteLine("LINK names shared one filehandle and exact bytes; removing the alias preserved the original.");
+        // On any failure the disposable fixture owns cleanup; do not retry LINK.
+    }
+
+    [NfsV42IntegrationFact]
     public async Task SetsFileSizeAndReadsTruncatedAndZeroExtendedData()
     {
         const int truncated = 37;

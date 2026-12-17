@@ -584,6 +584,9 @@ public sealed class NfsV4CompoundResponse
                     break;
                 case NfsV4Op.SecInfoNoName when requestKnown:
                     throw new NfsException("SECINFO_NO_NAME must be the final operation in this client.");
+                case NfsV4Op.Link when requestKnown:
+                    CaptureChangeInfo(writer, reader);
+                    break;
                 case NfsV4Op.ReadPlus when requestKnown:
                     NfsV42ReadPlusResult.Decode(reader, writer);
                     break;

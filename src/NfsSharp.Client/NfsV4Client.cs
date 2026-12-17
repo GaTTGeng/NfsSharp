@@ -381,6 +381,45 @@ public sealed class NfsV4Client : IAsyncDisposable
         EnsureCompoundOk(resp, "RENAME");
     }
 
+    // RFC 8881 §18.9. Resolve the parent once so both names use the same
+    // directory, even if its pathname is moved during the operation.
+    internal async Task LinkWithinV42DirectoryAsync(string directoryPath, string sourceName, string aliasName,
+        CancellationToken ct)
+    {
+        RequireV42("LINK");
+        ValidateName(sourceName);
+        ValidateName(aliasName);
+        var directory = await GetV42FileHandleAsync(directoryPath, ct);
+        var putDirectory = MakeOp(NfsV4Op.Putfh, w => w.Opaque(directory));
+        var response = await HelperCompoundAsync(new NfsV4CompoundRequest
+        {
+            Tag = "hard-link",
+            Operations = [putDirectory, MakeLookupOp(sourceName), MakeOp(NfsV4Op.SaveFh), putDirectory,
+                MakeOp(NfsV4Op.Link, w => w.Str(aliasName))]
+        }, ct);
+        EnsureCompoundOk(response, "LINK");
+    }
+
+    internal async Task<byte[]> GetV42FileHandleAsync(string path, CancellationToken ct)
+    {
+        RequireV42("GETFH");
+        var operations = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
+        foreach (var component in SplitPath(path))
+            operations.Add(MakeLookupOp(component));
+        operations.Add(MakeOp(NfsV4Op.GetFh));
+        var response = await HelperCompoundAsync(new NfsV4CompoundRequest
+        {
+            Tag = "get-filehandle",
+            Operations = operations
+        }, ct);
+        EnsureCompoundOk(response, "GETFH");
+        var result = response.Results[^1].Data!;
+        var handle = result.Opaque(128);
+        if (handle.Length == 0 || result.Remaining != 0)
+            throw new NfsException("GETFH did not return one usable filehandle.");
+        return handle;
+    }
+
     /// <summary>Enumerate READDIR pages using the directory handle, cookie and verifier.</summary>
     /// <remarks>
     /// Returned names are literal server components. A backslash is not a separator here, unlike in input paths.
