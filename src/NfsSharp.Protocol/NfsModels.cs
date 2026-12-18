@@ -73,6 +73,9 @@ public sealed record NfsEntryPlus(string Name, ulong FileId, NfsFattr? Attr, byt
 /// <summary>LOOKUP/CREATE/MKDIR result containing a file handle and post-operation attributes.</summary>
 public sealed record NfsLookup(byte[] Handle, NfsFattr? Attr);
 
+/// <summary>Result of an NFSv3 EXCLUSIVE CREATE. The server can omit the handle and attributes.</summary>
+public sealed record NfsExclusiveCreateResult(byte[]? Handle, NfsFattr? Attr);
+
 /// <summary>NFS export advertised by mountd.</summary>
 public sealed record NfsExport(string Path, IReadOnlyList<string> Groups);
 
