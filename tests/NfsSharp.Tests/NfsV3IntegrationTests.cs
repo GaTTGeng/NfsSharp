@@ -1218,6 +1218,53 @@ public sealed class NfsV3IntegrationTests(ITestOutputHelper testOutput)
 
     [NfsV3IntegrationFact]
     [Trait("Category", "Integration")]
+    public async Task NfsV3Client_ExclusiveCreatePreservesAnExistingFile()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        await using var client = await ConnectV3ClientAsync(ct);
+        await using var fixture = await NfsV3IntegrationFixture.CreateAsync(client, ct);
+        var path = fixture.GetRunPath("exclusive.bin");
+        byte[] firstVerifier = [0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe];
+        byte[] differentVerifier = [0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef];
+
+        NfsExclusiveCreateResult created;
+        try
+        {
+            created = await client.CreateFileExclusiveAsync(path, firstVerifier, ct);
+        }
+        catch (NfsException error) when (error.Status == NfsV3Status.NotSupp &&
+            Environment.GetEnvironmentVariable("NFSSHARP_REQUIRE_NFSV3_EXCLUSIVE_CREATE") != "1")
+        {
+            await AssertMissingPathAsync(client, path, ct);
+            testOutput.WriteLine("Server returned NOTSUPP for EXCLUSIVE CREATE and did not create the file.");
+            return;
+        }
+
+        var initial = await client.LookupPathAsync(path, ct);
+        if (created.Handle is not null)
+            Assert.Equal(initial.Handle, created.Handle);
+
+        // Confirm the same creation before changing attributes or contents that may record the verifier.
+        var same = await client.CreateFileExclusiveAsync(path, firstVerifier, ct);
+        var lookup = await client.LookupPathAsync(path, ct);
+        Assert.Equal(initial.Handle, lookup.Handle);
+        if (same.Handle is not null)
+            Assert.Equal(lookup.Handle, same.Handle);
+
+        byte[] expected = [0x10, 0x00, 0x80, 0xff];
+        await WriteBytesAsync(client, path, expected, ct);
+
+        var collision = await Assert.ThrowsAsync<NfsException>(() =>
+            client.CreateFileExclusiveAsync(path, differentVerifier, ct));
+        Assert.Equal(NfsV3Status.Exist, collision.Status);
+        Assert.Equal(lookup.Handle, (await client.LookupPathAsync(path, ct)).Handle);
+        Assert.Equal(expected, await ReadBytesAsync(client, path, ct));
+        testOutput.WriteLine("EXCLUSIVE CREATE verified the same creation, rejected a different verifier, and preserved bytes.");
+    }
+
+    [NfsV3IntegrationFact]
+    [Trait("Category", "Integration")]
     // Server-dependent case: RENAME over an existing target either replaces it or fails with NFS3ERR_IO while both names survive (see NfsV3ReplacementRenameOutcome).
     public async Task NfsV3Client_VerifiesRenameSameDirectoryCrossDirectoryReplacementAndInvalidTargets()
     {
