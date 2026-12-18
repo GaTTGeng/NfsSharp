@@ -24,7 +24,7 @@ Upgrading from 1.5.0? Retarget to .NET 10 before installing 2.0.0. The 1.5.0 pac
 
 ## Requirements
 
-- .NET 10 (`net10.0`) for both packages. If your application still targets .NET 8 or 9, use version 1.5.0 until you can retarget it.
+- .NET 10 (`net10.0`) for both packages. Use the latest [serviced .NET 10 patch](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Version 1.5.0 remains available for .NET 8 and 9 applications that cannot yet retarget; those runtimes [no longer receive Microsoft servicing](https://dotnet.microsoft.com/en-us/platform/support/policy), and keeping the packages available is not a commitment to future 1.x patches.
 - NFSv3 uses the NFS service, portmapper/rpcbind, and mountd over TCP. The supported NFSv4 profiles instead connect directly to TCP 2049 on the server's v4 pseudo-root; they do not require mountd or rpcbind.
 - Server permissions matching the configured AUTH_SYS identity.
 - Some NFSv3 servers require a privileged source port. The v4.0 profile is tested with an unprivileged source port and an export allowing it.

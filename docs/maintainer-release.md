@@ -22,17 +22,19 @@ No `NUGET_API_KEY` repository secret is required.
 
 ## Release a version
 
-Use the .NET 10 SDK. Removing the .NET 8 and 9 targets is a breaking change. Before publishing, check that each package contains its assembly under `lib/net10.0/` and declares only the `net10.0` dependency group.
+Use a supported .NET 10 SDK and current serviced .NET 10 runtime. The December 2026 repository baseline is runtime `10.0.16` (available with SDK `10.0.405`) or a later serviced .NET 10 patch. CI and release jobs report the selected SDK, check the installed runtime, and report the runtime that actually runs the independent packed consumer. This is a validation baseline, not a change to the packages' `net10.0` target. Both candidate packages and their symbol packages must contain only their expected `net10.0` assets.
 
 Review commits since the previous release tag and prepare a focused release PR that:
 
 - updates `src/Directory.Build.props` to the intended package version;
 - moves completed entries from `Unreleased` into a dated `CHANGELOG.md` section and leaves a fresh empty `Unreleased` section;
 - keeps README, compatibility, and release documentation aligned with the version and support scope;
+- records `dotnet --info` and passes `bash tests/verify-dotnet-toolchain.sh`;
 - passes `dotnet restore NfsSharp.sln`;
 - passes `dotnet build NfsSharp.sln --configuration Release --no-restore`;
 - passes `dotnet test NfsSharp.sln --configuration Release --no-build --no-restore`;
 - passes `dotnet pack NfsSharp.sln --configuration Release --no-build --output artifacts/packages`;
+- passes `python3 tests/verify-package-artifacts.py artifacts/packages <version>`;
 - passes `bash tests/verify-nfsv42-package-consumer.sh artifacts/packages` with independently restored, exact-version packages and no network calls in the consumer.
 
 For changes to NFSv3 wire behavior, mount/export handling, file operations, retries, caching, or compatibility claims, also run the Docker-backed integration suite in [the integration guide](../tests/integration/README.md) and tear down its fixture afterward.

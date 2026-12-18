@@ -46,6 +46,11 @@ cat > "$temp/consumer/Program.cs" <<'CS'
 using NfsSharp.Client;
 using NfsSharp.Protocol;
 
+var runtime = Environment.Version;
+if (runtime.Major != 10 || runtime.Minor != 0 || runtime.Build < 16)
+    throw new InvalidOperationException($"Expected a serviced .NET 10 runtime (10.0.16+); running {runtime}.");
+Console.WriteLine($"Packed consumer runtime: {runtime}.");
+
 NfsClientOptions supported = new() { PortmapPort = 0 };
 NfsClientOptions legacy = new() { PortmapPort = 0, EnableExperimentalNfsV42 = true };
 foreach (var options in new[] { supported, legacy })
