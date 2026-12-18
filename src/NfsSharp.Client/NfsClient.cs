@@ -174,6 +174,12 @@ public sealed class NfsClient : IAsyncDisposable
     public Task<NfsLookup> CreateFileAsync(string path, CancellationToken ct = default) =>
         RequireMounted().CreateFileAsync(path, ct);
 
+    /// <summary>Create an export-relative NFSv3 file with an explicit eight-byte EXCLUSIVE verifier.</summary>
+    /// <remarks>Does not set attributes or retry the operation. The server can omit the result's handle.</remarks>
+    public Task<NfsExclusiveCreateResult> CreateFileExclusiveAsync(
+        string path, ReadOnlyMemory<byte> createVerifier, CancellationToken ct = default) =>
+        RequireMounted().CreateFileExclusiveAsync(path, createVerifier, ct);
+
     /// <summary>MKDIR for an export-relative path.</summary>
     public Task<NfsLookup> CreateDirectoryAsync(string path, CancellationToken ct = default) =>
         RequireMounted().CreateDirectoryAsync(path, ct);

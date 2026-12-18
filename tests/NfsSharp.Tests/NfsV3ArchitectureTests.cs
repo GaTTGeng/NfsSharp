@@ -40,6 +40,68 @@ public sealed class NfsV3ArchitectureTests
         Assert.Equal(0, arguments.Remaining);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProtocolClient_ExclusiveCreateWritesTheFixedVerifierAndPreservesOptionalHandle(bool includesHandle)
+    {
+        byte[] reply = includesHandle
+            ? Convert.FromHexString("00000000000000010000000309080700000000000000000000000000")
+            : Convert.FromHexString("0000000000000000000000000000000000000000");
+        var rpc = new RecordingRpcClient(reply);
+        var options = NfsClientOptions.Default;
+        var protocol = new NfsV3ProtocolClient(rpc, options, new NfsDirectoryCache(options));
+        byte[] verifier = [0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe];
+
+        var result = await protocol.CreateFileExclusiveAsync([1, 2, 3], "file", verifier, CancellationToken.None);
+
+        Assert.Equal(1, rpc.Calls);
+        Assert.Equal(100003u, rpc.Program);
+        Assert.Equal(3u, rpc.Version);
+        Assert.Equal(8u, rpc.Procedure);
+        Assert.Equal(Convert.FromHexString("00000003010203000000000466696c65000000021032547698badcfe"),
+            rpc.Arguments);
+        if (includesHandle)
+            Assert.Equal(new byte[] { 9, 8, 7 }, result.Handle);
+        else
+            Assert.Null(result.Handle);
+        Assert.Null(result.Attr);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(7)]
+    [InlineData(9)]
+    public async Task ProtocolClient_ExclusiveCreateRejectsVerifierLengthsWithoutAnRpc(int length)
+    {
+        var rpc = new RecordingRpcClient([]);
+        var options = NfsClientOptions.Default;
+        var protocol = new NfsV3ProtocolClient(rpc, options, new NfsDirectoryCache(options));
+
+        var error = await Assert.ThrowsAsync<ArgumentException>(() =>
+            protocol.CreateFileExclusiveAsync([1], "file", new byte[length], CancellationToken.None));
+        Assert.Equal("createVerifier", error.ParamName);
+        Assert.Equal(0, rpc.Calls);
+    }
+
+    [Theory]
+    [InlineData(17u)] // EXIST
+    [InlineData(10004u)] // NOTSUPP
+    public async Task ProtocolClient_ExclusiveCreatePreservesServerStatusAndDoesNotFallBack(uint status)
+    {
+        var reply = new byte[12]; // status and absent pre/post directory WCC.
+        BinaryPrimitives.WriteUInt32BigEndian(reply, status);
+        var rpc = new RecordingRpcClient(reply);
+        var options = NfsClientOptions.Default;
+        var protocol = new NfsV3ProtocolClient(rpc, options, new NfsDirectoryCache(options));
+
+        var error = await Assert.ThrowsAsync<NfsException>(() =>
+            protocol.CreateFileExclusiveAsync([1], "file", new byte[8], CancellationToken.None));
+
+        Assert.Equal(status, error.Status);
+        Assert.Equal(1, rpc.Calls);
+    }
+
     [Fact]
     public async Task PathResolver_ResolvesParentAndRejectsTraversal()
     {
@@ -614,6 +676,7 @@ public sealed class NfsV3ArchitectureTests
     [Theory]
     [InlineData(100003u, 3u, 1u, true)]
     [InlineData(100003u, 3u, 7u, false)]
+    [InlineData(100003u, 3u, 8u, false)]
     [InlineData(100005u, 3u, 3u, false)]
     public void RetryPolicy_OwnsSafeProcedureClassification(
         uint program, uint version, uint procedure, bool expected) =>
@@ -622,6 +685,7 @@ public sealed class NfsV3ArchitectureTests
     // Records the last CALL envelope fields so tests can assert program/version/procedure and argument layout.
     private sealed class RecordingRpcClient(byte[] response) : IRpcCallClient
     {
+        internal int Calls { get; private set; }
         internal uint Program { get; private set; }
         internal uint Version { get; private set; }
         internal uint Procedure { get; private set; }
@@ -634,6 +698,7 @@ public sealed class NfsV3ArchitectureTests
             byte[] arguments,
             CancellationToken ct)
         {
+            Calls++;
             Program = program;
             Version = version;
             Procedure = procedure;

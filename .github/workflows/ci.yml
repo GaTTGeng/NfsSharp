@@ -271,6 +271,7 @@ jobs:
           NFSSHARP_NFS_EXPORT: /srv/nfssharp-kernel-export
           NFSSHARP_NFS_EXPECTED_EXPORT_GROUP: "*"
           NFSSHARP_NFS_EXPECTED_REPLACEMENT_RENAME_OUTCOME: replace-target
+          NFSSHARP_REQUIRE_NFSV3_EXCLUSIVE_CREATE: "1"
           NFSSHARP_NFS_UID: "0"
           NFSSHARP_NFS_GID: "0"
         run: >

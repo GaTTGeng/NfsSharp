@@ -443,6 +443,33 @@ internal sealed class NfsV3ProtocolClient
         return ReadDiropOk(reader);
     }
 
+    internal static void ValidateCreateVerifier(ReadOnlyMemory<byte> createVerifier)
+    {
+        if (createVerifier.Length != 8)
+            throw new ArgumentException("An EXCLUSIVE CREATE verifier must be exactly eight bytes.", nameof(createVerifier));
+    }
+
+    /// <summary>CREATE a regular file with the explicit EXCLUSIVE mode and opaque verifier.</summary>
+    internal async Task<NfsExclusiveCreateResult> CreateFileExclusiveAsync(
+        byte[] directoryHandle,
+        string name,
+        ReadOnlyMemory<byte> createVerifier,
+        CancellationToken ct)
+    {
+        ValidateCreateVerifier(createVerifier);
+        ValidateHandle(directoryHandle);
+        NfsPathResolver.ValidateName(name);
+        var writer = HandleArguments(directoryHandle);
+        writer.Str(name);
+        writer.UInt(2); // createmode3 EXCLUSIVE, RFC 1813 §3.3.8.
+        writer.FixedBytes(createVerifier.Span);
+        var reader = await CallAsync(NfsRpcConstants.NfsCreate, writer, ct);
+        EnsureOk(reader.UInt(), $"EXCLUSIVE CREATE \"{name}\" failed");
+        _directoryCache.Invalidate(directoryHandle);
+        var (handle, attributes) = ReadDiropOkFields(reader);
+        return new NfsExclusiveCreateResult(handle, attributes);
+    }
+
     /// <summary>MKDIR — create a directory in a directory handle.</summary>
     internal async Task<NfsLookup> CreateDirectoryAsync(
         byte[] directoryHandle,
@@ -566,11 +593,17 @@ internal sealed class NfsV3ProtocolClient
     /// <summary>Decode the diropok3 result shared by CREATE, MKDIR, SYMLINK, and MKNOD.</summary>
     private static NfsLookup ReadDiropOk(XdrReader reader)
     {
-        // A false handle flag yields an empty handle (some servers omit it on failure paths).
-        var handle = reader.Bool() ? reader.Opaque() : Array.Empty<byte>();
+        var (handle, attributes) = ReadDiropOkFields(reader);
+        return new NfsLookup(handle ?? Array.Empty<byte>(), attributes);
+    }
+
+    private static (byte[]? Handle, NfsFattr? Attr) ReadDiropOkFields(XdrReader reader)
+    {
+        // A successful namespace operation may omit the optional handle.
+        var handle = reader.Bool() ? reader.Opaque() : null;
         var attributes = ReadPostOpAttr(reader);
         ReadWccData(reader);
-        return new NfsLookup(handle, attributes);
+        return (handle, attributes);
     }
 
     /// <summary>Decode a post_op_attr: a boolean presence flag followed by optional fattr3.</summary>
