@@ -29,8 +29,10 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Show .NET info
-        run: dotnet --info
+      - name: Verify .NET SDK and serviced runtime
+        run: |
+          dotnet --info
+          bash tests/verify-dotnet-toolchain.sh
 
       - name: Restore
         run: dotnet restore NfsSharp.sln
@@ -59,21 +61,8 @@ jobs:
           -p:RepositoryBranch=${{ github.ref_name }}
           -p:RepositoryCommit=${{ github.sha }}
 
-      - name: Verify .NET 10 package targets
-        shell: python
-        run: |
-          from pathlib import Path
-          from xml.etree import ElementTree
-          from zipfile import ZipFile
-
-          for name in ("NfsSharp.Client", "NfsSharp.Protocol"):
-              package, = Path("artifacts/packages").glob(f"{name}.*.nupkg")
-              with ZipFile(package) as archive:
-                  libraries = {path for path in archive.namelist() if path.startswith("lib/") and path.endswith(".dll")}
-                  spec = ElementTree.fromstring(archive.read(f"{name}.nuspec"))
-                  targets = {g.get("targetFramework") for g in spec.findall(".//{*}dependencies/{*}group")}
-                  if libraries != {f"lib/net10.0/{name}.dll"} or targets != {"net10.0"}:
-                      raise SystemExit(f"{package}: unexpected libraries {libraries} or dependency groups {targets}")
+      - name: Verify .NET 10 packages and symbols
+        run: python3 tests/verify-package-artifacts.py artifacts/packages
 
       - name: Verify standalone NFSv4.2 package consumer
         run: bash tests/verify-nfsv42-package-consumer.sh artifacts/packages

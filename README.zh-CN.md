@@ -23,7 +23,7 @@ NfsSharp 是一个面向 .NET 的托管 NFS 客户端 SDK。它提供异步 API�
 
 ## 环境要求
 
-- 两个包均仅面向 .NET 10（`net10.0`）。仍以 .NET 8 或 9 为目标的应用可继续使用 1.5.0，迁移到 .NET 10 后再升级。
+- 两个包均仅面向 .NET 10（`net10.0`），建议使用[最新受服务的 .NET 10 补丁](https://dotnet.microsoft.com/zh-cn/download/dotnet/10.0)。尚不能迁移的 .NET 8/9 应用仍可安装 1.5.0，但微软已[结束对这两个运行时的服务支持](https://dotnet.microsoft.com/zh-cn/platform/support/policy)。旧包可用不代表承诺继续发布 1.x 补丁。
 - NFSv3 需要通过 TCP 访问 NFS、portmapper/rpcbind 和 mountd。各 v4 支持范围均直连服务端的 TCP 2049，从 v4 逻辑根目录访问文件，不需要 mountd 或 rpcbind。
 - 服务端允许配置的 AUTH_SYS 用户身份访问。
 - 部分 NFSv3 服务端要求客户端使用特权源端口。v4.0 的验证范围是非特权源端口及允许该方式访问的导出。
