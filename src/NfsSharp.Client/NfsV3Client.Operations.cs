@@ -367,6 +367,22 @@ public sealed partial class NfsV3Client
         return await CreateFileAsync(parent, name, NfsSetAttributes.FileDefault, ct);
     }
 
+    /// <summary>Create a regular file using the server's NFSv3 EXCLUSIVE mode and an eight-byte verifier.</summary>
+    /// <remarks>Does not set attributes or retry the operation. The server can omit the result's handle.</remarks>
+    public Task<NfsExclusiveCreateResult> CreateFileExclusiveAsync(
+        byte[] dirFh, string name, ReadOnlyMemory<byte> createVerifier, CancellationToken ct) =>
+        _protocolClient.CreateFileExclusiveAsync(dirFh, name, createVerifier, ct);
+
+    /// <summary>Create an export-relative regular file using the server's NFSv3 EXCLUSIVE mode.</summary>
+    /// <remarks>Supply an eight-byte verifier for the intended creation. No attributes or automatic retries are applied.</remarks>
+    public async Task<NfsExclusiveCreateResult> CreateFileExclusiveAsync(
+        string path, ReadOnlyMemory<byte> createVerifier, CancellationToken ct)
+    {
+        NfsV3ProtocolClient.ValidateCreateVerifier(createVerifier);
+        var (parent, name) = await _pathResolver.ResolveParentAsync(path, ct);
+        return await CreateFileExclusiveAsync(parent, name, createVerifier, ct);
+    }
+
     /// <summary>MKDIR in a directory handle.</summary>
     public Task<NfsLookup> CreateDirectoryAsync(
         byte[] dirFh, string name, NfsSetAttributes? attributes, CancellationToken ct) =>

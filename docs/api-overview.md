@@ -9,6 +9,12 @@ NfsSharp is split into small packages so applications can depend on the layer th
 
 The recommended entry point for applications is `NfsSharp.Client.NfsClient`, configured with `NfsClientBuilder`. Use `NfsV3Client` when you need direct mounted-client operations such as explicit handles, offset-based reads and writes, COMMIT, FSSTAT, FSINFO, PATHCONF, ACCESS, guarded `SETATTR`, or write/commit verifier inspection.
 
+## NFSv3 exclusive creation
+
+`NfsClient.CreateFileExclusiveAsync` and the direct `NfsV3Client` overloads use the EXCLUSIVE CREATE mode from [RFC 1813 §3.3.8](https://www.rfc-editor.org/rfc/rfc1813.html#section-3.3.8). Supply an opaque eight-byte verifier for the intended creation; this is not an attribute or an authorization credential. The server may reject this mode or omit the handle and post-operation attributes. The result distinguishes absence from a returned value.
+
+This helper does not set initial file attributes, fall back to another CREATE mode, or automatically replay a CREATE. Use the existing guarded CREATE when you need to send initial attributes. Do not issue another create merely because a successful result omitted its handle.
+
 ## Client layer
 
 `NfsSharp.Client` contains:
