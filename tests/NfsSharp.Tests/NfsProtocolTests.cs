@@ -2259,7 +2259,7 @@ public class NfsModelsTests
         var highWordBitmap = NfsV4Bitmap.Of(NfsV4Attr.LayoutType, NfsV4Attr.XattrSupport);
         Assert.True(highWordBitmap.HasAttr(NfsV4Attr.LayoutType));
         Assert.True(highWordBitmap.HasAttr(NfsV4Attr.XattrSupport));
-        Assert.Equal(1u << 18, highWordBitmap.Masks[2]);
+        Assert.Equal(1u | (1u << 18), highWordBitmap.Masks[2]);
     }
 
     [Fact]
