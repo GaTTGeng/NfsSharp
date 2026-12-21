@@ -287,6 +287,42 @@ public sealed class NfsV4Client : IAsyncDisposable
         return data;
     }
 
+    /// <summary>Read up to a bounded number of bytes using sequential READ requests.</summary>
+    /// <remarks>
+    /// The helper stops at EOF (a short READ) or at <paramref name="maxBytes"/>. It does not
+    /// open reusable state, retry a request, or replay a mutation; a lost connection remains
+    /// observable to the caller. The returned array is limited to <see cref="int.MaxValue"/>.
+    /// </remarks>
+    public async Task<byte[]> ReadBoundedAsync(
+        string path, ulong offset, ulong maxBytes, uint chunkSize, CancellationToken ct)
+    {
+        if (maxBytes > int.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(maxBytes), "The returned buffer cannot exceed Int32.MaxValue bytes.");
+        if (chunkSize == 0 || chunkSize > RpcRecordStream.MaxRecordLength)
+            throw new ArgumentOutOfRangeException(nameof(chunkSize), "The chunk size must be within the RPC record limit.");
+        if (maxBytes == 0)
+            return [];
+
+        using var result = new MemoryStream((int)Math.Min(maxBytes, 1024UL * 1024UL));
+        var nextOffset = offset;
+        while ((ulong)result.Length < maxBytes)
+        {
+            var requested = (uint)Math.Min((ulong)chunkSize, maxBytes - (ulong)result.Length);
+            var chunk = await ReadAsync(path, nextOffset, requested, ct);
+            if (chunk.Length == 0)
+                break;
+
+            result.Write(chunk, 0, chunk.Length);
+            if (nextOffset > ulong.MaxValue - (ulong)chunk.Length)
+                throw new NfsException("NFSv4 bounded read offset overflowed.");
+            nextOffset += (ulong)chunk.Length;
+            if (chunk.Length < requested)
+                break;
+        }
+
+        return result.ToArray();
+    }
+
     /// <summary>PUTROOTFH + LOOKUP path, then WRITE. For minor versions 1 and 2 use <see cref="OpenWriteCloseAsync"/>.</summary>
     public async Task<int> WriteAsync(string path, ulong offset, ReadOnlyMemory<byte> data, NfsWriteStableHow stableHow, CancellationToken ct)
     {
