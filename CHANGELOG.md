@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-21
+
 ### Added
 
 - Add an opt-in NFSv3 EXCLUSIVE CREATE API for an eight-byte create verifier, preserving an omitted result handle or attributes without changing the guarded default.
