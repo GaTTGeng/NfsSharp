@@ -9,6 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - Add an opt-in NFSv3 EXCLUSIVE CREATE API for an eight-byte create verifier, preserving an omitted result handle or attributes without changing the guarded default.
+- Add canonical NFSv4 attribute identifiers and symbolic session/offload statuses from the published wire registries.
+
+### Changed
+
+- Correct the public NFSv4.1 attribute names and the NFSv4.2 `XATTR_SUPPORT` identifier. The previous names remain obsolete source-compatible aliases where possible; callers that inlined the old numeric values must recompile.
+- Represent NFSv4 `MAXREAD` and `MAXWRITE` with their RFC-specified 64-bit width.
 
 ## [2.0.0] - 2026-12-17
 

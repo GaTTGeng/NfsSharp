@@ -2242,6 +2242,55 @@ public class NfsModelsTests
     }
 
     [Fact]
+    public void NfsV4PublicRegistryConstants_MatchWireIdentifiers()
+    {
+        Assert.Equal(62u, NfsV4Attr.FsLayoutType);
+        Assert.Equal(63u, NfsV4Attr.LayoutHint);
+        Assert.Equal(64u, NfsV4Attr.LayoutType);
+        Assert.Equal(65u, NfsV4Attr.LayoutBlksize);
+        Assert.Equal(66u, NfsV4Attr.LayoutAlignment);
+        Assert.Equal(67u, NfsV4Attr.FsLocationsInfo);
+        Assert.Equal(75u, NfsV4Attr.SuppattrExclcreat);
+        Assert.Equal(76u, NfsV4Attr.FsCharsetCap);
+        Assert.Equal(77u, NfsV4Attr.CloneBlockSize);
+        Assert.Equal(81u, NfsV4Attr.ModeUmask);
+        Assert.Equal(82u, NfsV4Attr.XattrSupport);
+
+        var highWordBitmap = NfsV4Bitmap.Of(NfsV4Attr.LayoutType, NfsV4Attr.XattrSupport);
+        Assert.True(highWordBitmap.HasAttr(NfsV4Attr.LayoutType));
+        Assert.True(highWordBitmap.HasAttr(NfsV4Attr.XattrSupport));
+        Assert.Equal(1u | (1u << 18), highWordBitmap.Masks[2]);
+    }
+
+    [Fact]
+    public void NfsV4SessionAndOffloadStatuses_KeepWireValuesAndNames()
+    {
+        Assert.Equal(10052u, NfsV4Status.BadSession);
+        Assert.Equal("BADSESSION", NfsV4Status.Describe(NfsV4Status.BadSession));
+        Assert.Equal(10053u, NfsV4Status.BadSlot);
+        Assert.Equal("BADSLOT", NfsV4Status.Describe(NfsV4Status.BadSlot));
+        Assert.Equal(10063u, NfsV4Status.SeqMisordered);
+        Assert.Equal("SEQ_MISORDERED", NfsV4Status.Describe(NfsV4Status.SeqMisordered));
+        Assert.Equal(10068u, NfsV4Status.RetryUncachedRep);
+        Assert.Equal("RETRY_UNCACHED_REP", NfsV4Status.Describe(NfsV4Status.RetryUncachedRep));
+        Assert.Equal(10088u, NfsV4Status.PartnerNotSupp);
+        Assert.Equal(10089u, NfsV4Status.PartnerNoAuth);
+        Assert.Equal(10090u, NfsV4Status.UnionNotSupp);
+        Assert.Equal(10091u, NfsV4Status.OffloadDenied);
+        Assert.Equal(10092u, NfsV4Status.WrongLfs);
+        Assert.Equal(10093u, NfsV4Status.BadLabel);
+    }
+
+    [Fact]
+    public void NfsV4Fattr_UsesWireWidthForMaximumReadAndWrite()
+    {
+        var attr = new NfsV4Fattr { Maxread = ulong.MaxValue, Maxwrite = ulong.MaxValue };
+
+        Assert.Equal(ulong.MaxValue, attr.Maxread);
+        Assert.Equal(ulong.MaxValue, attr.Maxwrite);
+    }
+
+    [Fact]
     public void NfsSetAttributes_Defaults()
     {
         Assert.Equal(0x1A4u, NfsSetAttributes.FileDefault.Mode);
