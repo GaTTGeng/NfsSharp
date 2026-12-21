@@ -349,7 +349,6 @@ public sealed class NfsV4Bitmap
 // Attribute numbers are public protocol constants for callers building bitmap requests.
 public static class NfsV4Attr
 {
-    public const uint CloneBlockSize = 77;
     public const uint SupportedAttrs = 0;
     public const uint Type = 1;
     public const uint FhExpireType = 2;
