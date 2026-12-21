@@ -2255,6 +2255,11 @@ public class NfsModelsTests
         Assert.Equal(77u, NfsV4Attr.CloneBlockSize);
         Assert.Equal(81u, NfsV4Attr.ModeUmask);
         Assert.Equal(82u, NfsV4Attr.XattrSupport);
+
+        var highWordBitmap = NfsV4Bitmap.Of(NfsV4Attr.LayoutType, NfsV4Attr.XattrSupport);
+        Assert.True(highWordBitmap.HasAttr(NfsV4Attr.LayoutType));
+        Assert.True(highWordBitmap.HasAttr(NfsV4Attr.XattrSupport));
+        Assert.Equal(1u << 18, highWordBitmap.Masks[2]);
     }
 
     [Fact]
