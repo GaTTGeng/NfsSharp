@@ -303,11 +303,20 @@ public sealed class NfsV4Client : IAsyncDisposable
         if (maxBytes == 0)
             return [];
 
+        var requestLimit = chunkSize;
+        if (_v41 is { } session)
+        {
+            var negotiatedLimit = session.MaxResultPayload - 256;
+            if (negotiatedLimit <= 0)
+                throw new NfsException("NFSv4 session has no usable READ response capacity.");
+            requestLimit = Math.Min(requestLimit, (uint)negotiatedLimit);
+        }
+
         using var result = new MemoryStream((int)Math.Min(maxBytes, 1024UL * 1024UL));
         var nextOffset = offset;
         while ((ulong)result.Length < maxBytes)
         {
-            var requested = (uint)Math.Min((ulong)chunkSize, maxBytes - (ulong)result.Length);
+            var requested = (uint)Math.Min((ulong)requestLimit, maxBytes - (ulong)result.Length);
             var chunk = await ReadAsync(path, nextOffset, requested, ct);
             if (chunk.Length == 0)
                 break;
