@@ -153,6 +153,18 @@ public static class NfsV4Status
     public const uint FileOpen = 10046;
     public const uint AdminRevoked = 10047;
     public const uint CbPathDown = 10048;
+    // NFSv4.1 session and recovery statuses (RFC 8881 §15).
+    public const uint BadSession = 10052;
+    public const uint BadSlot = 10053;
+    public const uint SeqMisordered = 10063;
+    public const uint RetryUncachedRep = 10068;
+    // NFSv4.2 server-to-server and offload statuses (RFC 7863 §2).
+    public const uint PartnerNotSupp = 10088;
+    public const uint PartnerNoAuth = 10089;
+    public const uint UnionNotSupp = 10090;
+    public const uint OffloadDenied = 10091;
+    public const uint WrongLfs = 10092;
+    public const uint BadLabel = 10093;
     public const uint OffloadNoReqs = 10094;
 
     public static string Describe(uint status) => status switch
@@ -224,6 +236,16 @@ public static class NfsV4Status
         FileOpen => "FILE_OPEN",
         AdminRevoked => "ADMIN_REVOKED",
         CbPathDown => "CB_PATH_DOWN",
+        BadSession => "BADSESSION",
+        BadSlot => "BADSLOT",
+        SeqMisordered => "SEQ_MISORDERED",
+        RetryUncachedRep => "RETRY_UNCACHED_REP",
+        PartnerNotSupp => "PARTNER_NOTSUPP",
+        PartnerNoAuth => "PARTNER_NO_AUTH",
+        UnionNotSupp => "UNION_NOTSUPP",
+        OffloadDenied => "OFFLOAD_DENIED",
+        WrongLfs => "WRONG_LFS",
+        BadLabel => "BADLABEL",
         _ => status.ToString()
     };
 }
@@ -389,13 +411,13 @@ public static class NfsV4Attr
     public const uint Sacl = 59;
     public const uint ChangePolicy = 60;
     public const uint FsStatus = 61;
-    // NFSv4.1
-    public const uint FhPageSize = 62;
-    public const uint PnfsLayoutType = 63;
-    public const uint LayoutAlignment = 64;
+    // NFSv4.1 (RFC 8881 §5.12 and Table 3).
+    public const uint FsLayoutType = 62;
+    public const uint LayoutHint = 63;
+    public const uint LayoutType = 64;
     public const uint LayoutBlksize = 65;
-    public const uint LayoutHint = 66;
-    public const uint LayoutTypes = 67;
+    public const uint LayoutAlignment = 66;
+    public const uint FsLocationsInfo = 67;
     public const uint Mdsthreshold = 68;
     public const uint RetentionGet = 69;
     public const uint RetentionSet = 70;
@@ -403,12 +425,26 @@ public static class NfsV4Attr
     public const uint RetentevtSet = 72;
     public const uint RetentionHold = 73;
     public const uint ModeSetMasked = 74;
-    // NFSv4.2
-    public const uint XattrSupport = 75;
-    public const uint SeekHoleData = 77;
+    // NFSv4.2 (RFC 7863 §2 and RFC 8276 §8.6).
+    public const uint SuppattrExclcreat = 75;
+    public const uint FsCharsetCap = 76;
+    public const uint CloneBlockSize = 77;
     public const uint SpaceFreed = 78;
     public const uint ChangeAttrType = 79;
     public const uint SecLabel = 80;
+    public const uint ModeUmask = 81;
+    public const uint XattrSupport = 82;
+
+    // Source-compatible aliases for names published before the registry audit.
+    // These aliases are obsolete because their old names described a different wire attribute.
+    [Obsolete("Use FsLayoutType. The old name did not describe attribute 62.")]
+    public const uint FhPageSize = FsLayoutType;
+    [Obsolete("Use LayoutHint. The old name did not describe attribute 63.")]
+    public const uint PnfsLayoutType = LayoutHint;
+    [Obsolete("Use FsLocationsInfo. The old name did not describe attribute 67.")]
+    public const uint LayoutTypes = FsLocationsInfo;
+    [Obsolete("SEEK is an operation, not an attribute. Use NfsV4Op.Seek.")]
+    public const uint SeekHoleData = CloneBlockSize;
 }
 // ReSharper restore UnusedMember.Global
 
@@ -849,8 +885,8 @@ public sealed record NfsV4Fattr
     public ulong SpaceTotal { get; init; }
     public ulong SpaceUsed { get; init; }
     public ulong Maxfilesize { get; init; }
-    public uint Maxread { get; init; }
-    public uint Maxwrite { get; init; }
+    public ulong Maxread { get; init; }
+    public ulong Maxwrite { get; init; }
     public uint Maxname { get; init; }
     public uint Maxlink { get; init; }
     public DateTime? TimeAccess { get; init; }
