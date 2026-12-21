@@ -2,7 +2,7 @@
 
 NfsSharp provides managed NFS protocol and client APIs for .NET. [NFSv3 over TCP](#supported-nfsv3-profile) remains the main facade. The source tree has separate [NFSv4.0](#supported-nfsv40-profile) and [NFSv4.1](#supported-nfsv41-profile) profiles for the supported direct helpers. The [limited NFSv4.2 profile](#supported-nfsv42-profile) also supports its documented helpers.
 
-This matrix describes the 2.1.0 support profiles on `net10.0`. The published 1.5.0 packages retain their experimental v4.0 designation and do not enable public v4.1 or v4.2; the .NET 9 runs below are historical evidence. The NFSv3 and Linux MIT Kerberos compatibility scope is unchanged from 1.4.0.
+This matrix describes the 2.2.0 support profiles on `net10.0`. The published 1.5.0 packages retain their experimental v4.0 designation and do not enable public v4.1 or v4.2; the .NET 9 runs below are historical evidence. The NFSv3 and Linux MIT Kerberos compatibility scope is unchanged from 1.4.0.
 
 See the [roadmap](roadmap.md) for delivery order and the [GitHub milestones](https://github.com/GaTTGeng/NfsSharp/milestones) for live progress.
 
