@@ -268,7 +268,11 @@ public sealed class NfsV4Client : IAsyncDisposable
     }
 
     /// <summary>PUTROOTFH + LOOKUP path, then READ. A single call can return fewer bytes than requested.</summary>
-    public async Task<byte[]> ReadAsync(string path, ulong offset, uint count, CancellationToken ct)
+    public async Task<byte[]> ReadAsync(string path, ulong offset, uint count, CancellationToken ct) =>
+        (await ReadChunkAsync(path, offset, count, ct)).Data;
+
+    private async Task<(byte[] Data, bool Eof)> ReadChunkAsync(
+        string path, ulong offset, uint count, CancellationToken ct)
     {
         var requestCount = _v41 is { } session ? Math.Min(count, (uint)(session.MaxResultPayload - 256)) : count;
         var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
@@ -284,12 +288,12 @@ public sealed class NfsV4Client : IAsyncDisposable
         var data = readResult.Data.Opaque((int)Math.Min(requestCount, RpcRecordStream.MaxRecordLength));
         if (!eof && count != 0 && data.Length == 0)
             throw new NfsException("NFSv4 READ made no progress.");
-        return data;
+        return (data, eof);
     }
 
     /// <summary>Read up to a bounded number of bytes using sequential READ requests.</summary>
     /// <remarks>
-    /// The helper stops at EOF (a short READ) or at <paramref name="maxBytes"/>. It does not
+    /// The helper stops at the protocol EOF flag or at <paramref name="maxBytes"/>. It does not
     /// open reusable state, retry a request, or replay a mutation; a lost connection remains
     /// observable to the caller. The returned array is limited to <see cref="int.MaxValue"/>.
     /// </remarks>
@@ -317,7 +321,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         while ((ulong)result.Length < maxBytes)
         {
             var requested = (uint)Math.Min((ulong)requestLimit, maxBytes - (ulong)result.Length);
-            var chunk = await ReadAsync(path, nextOffset, requested, ct);
+            var (chunk, eof) = await ReadChunkAsync(path, nextOffset, requested, ct);
             if (chunk.Length == 0)
                 break;
 
@@ -325,7 +329,7 @@ public sealed class NfsV4Client : IAsyncDisposable
             if (nextOffset > ulong.MaxValue - (ulong)chunk.Length)
                 throw new NfsException("NFSv4 bounded read offset overflowed.");
             nextOffset += (ulong)chunk.Length;
-            if (chunk.Length < requested)
+            if (eof)
                 break;
         }
 
