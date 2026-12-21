@@ -9,7 +9,7 @@
 
 NfsSharp is a managed NFS client SDK for .NET. It provides asynchronous APIs for discovering exports, mounting an export, browsing directories, reading and writing files, managing links and attributes, and querying file-system capabilities without invoking native NFS command-line tools.
 
-The high-level `NfsClient` facade supports [NFSv3 over TCP](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv3-profile). Version 2.1.0 also supports separate direct [NFSv4.0](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv40-profile), [NFSv4.1](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv41-profile), and [limited NFSv4.2](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv42-profile) profiles for the documented `NfsV4Client` helpers over TCP with AUTH_SYS. Select minor version 2 explicitly on .NET 10 with `PortmapPort = 0`; the old experimental option is not required.
+The high-level `NfsClient` facade supports [NFSv3 over TCP](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv3-profile). Version 2.2.0 also supports separate direct [NFSv4.0](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv40-profile), [NFSv4.1](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv41-profile), and [limited NFSv4.2](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/docs/nfs-compatibility.md#supported-nfsv42-profile) profiles for the documented `NfsV4Client` helpers over TCP with AUTH_SYS. Select minor version 2 explicitly on .NET 10 with `PortmapPort = 0`; the old experimental option is not required.
 
 ## Packages
 
@@ -20,7 +20,7 @@ The high-level `NfsClient` facade supports [NFSv3 over TCP](https://github.com/G
 
 Most applications should install `NfsSharp.Client`; it brings in `NfsSharp.Protocol` transitively.
 
-Upgrading from 1.5.0? Retarget to .NET 10 before installing 2.1.0. The 1.5.0 packages retain experimental v4.0 and do not expose public v4.1 or v4.2. See the [changelog](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/CHANGELOG.md) for upgrade details.
+Upgrading from 1.5.0? Retarget to .NET 10 before installing 2.2.0. The 1.5.0 packages retain experimental v4.0 and do not expose public v4.1 or v4.2. See the [changelog](https://github.com/GaTTGeng/NfsSharp/blob/HEAD/CHANGELOG.md) for upgrade details.
 
 ## Requirements
 

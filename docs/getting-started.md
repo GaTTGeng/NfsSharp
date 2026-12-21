@@ -1,6 +1,6 @@
 # Getting Started
 
-NfsSharp provides managed .NET APIs for NFSv3 export discovery, mounting, directory traversal, file I/O, metadata, and file-system capability queries without invoking native NFS command-line tools. Version 2.1.0 also covers selected direct NFSv4.0, NFSv4.1, and NFSv4.2 operations on .NET 10.
+NfsSharp provides managed .NET APIs for NFSv3 export discovery, mounting, directory traversal, file I/O, metadata, and file-system capability queries without invoking native NFS command-line tools. Version 2.2.0 also covers selected direct NFSv4.0, NFSv4.1, and NFSv4.2 operations on .NET 10.
 
 ## Install
 
@@ -90,7 +90,7 @@ Console.WriteLine($"{attributes.Size} bytes");
 
 ## Use the direct NFSv4.0 client
 
-This example uses the 2.1.0 [supported v4.0 profile](nfs-compatibility.md#supported-nfsv40-profile). Connect to TCP 2049 without a portmapper or MOUNT exchange. Paths resolve from the server's v4 pseudo-root, not from a separate v3 mount. Use a trusted network: AUTH_SYS supplies numeric IDs and does not provide cryptographic authentication or encryption.
+This example uses the 2.2.0 [supported v4.0 profile](nfs-compatibility.md#supported-nfsv40-profile). Connect to TCP 2049 without a portmapper or MOUNT exchange. Paths resolve from the server's v4 pseudo-root, not from a separate v3 mount. Use a trusted network: AUTH_SYS supplies numeric IDs and does not provide cryptographic authentication or encryption.
 
 ```csharp
 using NfsSharp.Client;
@@ -118,7 +118,7 @@ After a transport failure, explicitly create a new client. If a mutation lost it
 
 ## Use the direct NFSv4.1 client
 
-This example uses the 2.1.0 [supported v4.1 profile](nfs-compatibility.md#supported-nfsv41-profile), which is not available in the published 1.5.0 packages. Connect with explicit minor version 1 and `PortmapPort = 0`. The client opens a direct TCP 2049 AUTH_SYS session with one slot, without mountd or rpcbind. Match the numeric identity to a permitted export user, and use a trusted network.
+This example uses the 2.2.0 [supported v4.1 profile](nfs-compatibility.md#supported-nfsv41-profile), which is not available in the published 1.5.0 packages. Connect with explicit minor version 1 and `PortmapPort = 0`. The client opens a direct TCP 2049 AUTH_SYS session with one slot, without mountd or rpcbind. Match the numeric identity to a permitted export user, and use a trusted network.
 
 ```csharp
 using NfsSharp.Client;
@@ -149,7 +149,7 @@ For an existing regular file, use `OpenWriteCloseAsync` with `NfsWriteStableHow.
 
 ## Use the direct NFSv4.2 client
 
-The 2.1.0 [limited v4.2 profile](nfs-compatibility.md#supported-nfsv42-profile) uses the same .NET 10, TCP 2049 and AUTH_SYS settings as the v4.1 example above. Select minor version 2 explicitly. The legacy opt-in is not needed.
+The 2.2.0 [limited v4.2 profile](nfs-compatibility.md#supported-nfsv42-profile) uses the same .NET 10, TCP 2049 and AUTH_SYS settings as the v4.1 example above. Select minor version 2 explicitly. The legacy opt-in is not needed.
 
 ```csharp
 await using var client = await NfsV4Client.ConnectAsync(

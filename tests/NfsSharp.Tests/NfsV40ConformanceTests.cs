@@ -139,6 +139,35 @@ public sealed class NfsV40ConformanceTests
     private static readonly Op Leaf = new(15, r => Assert.Equal("file", r.Str()));
     private static readonly Op GetFh = new(10, Result: w => w.Opaque([3, 4, 5]));
     private static readonly Op PutFh = new(22, r => Assert.Equal(new byte[] { 3, 4, 5 }, r.Opaque()));
+    private static Exchange ReadHandle(ulong offset, uint count, byte[] bytes, bool eof) =>
+        Call("read", PutFh, new(25, r =>
+        {
+            Assert.Equal(new byte[16], r.FixedBytes(16));
+            Assert.Equal(offset, r.ULong());
+            Assert.Equal(count, r.UInt());
+        }, w => { w.Bool(eof); w.Opaque(bytes); }));
+
+    [Fact]
+    public Task BoundedReadUsesOneHandleAndContinuesShortNonEofResults() => Session(async (client, ct) =>
+    {
+        Assert.Equal(new byte[] { 1, 2, 3 }, await client.ReadBoundedAsync("/export/file", 17, 8, 4, ct));
+    }, Call("get-filehandle", Root, Export, Leaf, GetFh),
+        ReadHandle(17, 4, [1], false), ReadHandle(18, 4, [2, 3], true));
+
+    [Fact]
+    public Task BoundedReadStopsAtByteLimitWithoutAnotherRequest() => Session(async (client, ct) =>
+    {
+        Assert.Equal(new byte[] { 1, 2, 3 }, await client.ReadBoundedAsync("/export/file", 0, 3, 2, ct));
+    }, Call("get-filehandle", Root, Export, Leaf, GetFh),
+        ReadHandle(0, 2, [1, 2], false), ReadHandle(2, 1, [3], false));
+
+    [Fact]
+    public Task BoundedReadRejectsZeroProgressWithoutRetry() => Session(async (client, ct) =>
+    {
+        var ex = await Assert.ThrowsAsync<NfsException>(() => client.ReadBoundedAsync("/export/file", 0, 2, 2, ct));
+        Assert.Contains("no progress", ex.Message);
+    }, Call("get-filehandle", Root, Export, Leaf, GetFh), ReadHandle(0, 2, [], false));
+
     private static void Change(XdrWriter w) { w.Bool(true); w.ULong(10); w.ULong(11); }
     private static void FileMask(XdrReader r) =>
         Assert.Equal([0x12u, 0x20803au], NfsV4Bitmap.Decode(r).Masks);

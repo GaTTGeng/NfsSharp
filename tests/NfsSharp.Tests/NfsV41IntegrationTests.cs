@@ -118,6 +118,7 @@ public sealed class NfsV41IntegrationTests
             Assert.Equal(payload.Length, await client.OpenWriteCloseAsync(dir + "/data", 0, payload,
                 NfsWriteStableHow.FileSync, ct));
             Assert.Equal(expectedRead, await client.ReadAsync(dir + "/data", 0, (uint)payload.Length, ct));
+            Assert.Equal(expectedRead, await client.ReadBoundedAsync(dir + "/data", 0, (uint)payload.Length, 7, ct));
             var listing = await client.ReadDirAsync(dir, ct);
             Assert.Equal(entries.Append("child").Append("data").Order(), listing.Select(entry => entry.Name).Order());
             var before = Assert.Single(listing, entry => entry.Name == "data");

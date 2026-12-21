@@ -268,16 +268,18 @@ public sealed class NfsV4Client : IAsyncDisposable
     }
 
     /// <summary>PUTROOTFH + LOOKUP path, then READ. A single call can return fewer bytes than requested.</summary>
-    public async Task<byte[]> ReadAsync(string path, ulong offset, uint count, CancellationToken ct) =>
-        (await ReadChunkAsync(path, offset, count, ct)).Data;
-
-    private async Task<(byte[] Data, bool Eof)> ReadChunkAsync(
-        string path, ulong offset, uint count, CancellationToken ct)
+    public async Task<byte[]> ReadAsync(string path, ulong offset, uint count, CancellationToken ct)
     {
-        var requestCount = _v41 is { } session ? Math.Min(count, (uint)(session.MaxResultPayload - 256)) : count;
         var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
         foreach (var part in SplitPath(path))
             ops.Add(MakeLookupOp(part));
+        return (await ReadChunkAsync(ops, offset, count, ct)).Data;
+    }
+
+    private async Task<(byte[] Data, bool Eof)> ReadChunkAsync(
+        List<NfsV4Operation> ops, ulong offset, uint count, CancellationToken ct)
+    {
+        var requestCount = _v41 is { } session ? Math.Min(count, (uint)(session.MaxResultPayload - 256)) : count;
         ops.Add(MakeReadOp(offset, requestCount, NfsV4StateId.Anonymous));
 
         var resp = await HelperCompoundAsync(new NfsV4CompoundRequest { Tag = "read", Operations = ops }, ct);
@@ -295,15 +297,17 @@ public sealed class NfsV4Client : IAsyncDisposable
     /// <remarks>
     /// The helper stops at the protocol EOF flag or at <paramref name="maxBytes"/>. It does not
     /// open reusable state, retry a request, or replay a mutation; a lost connection remains
-    /// observable to the caller. The returned array is limited to <see cref="int.MaxValue"/>.
+    /// observable to the caller. One filehandle is retained across chunks, not a snapshot of file contents.
+    /// The returned array is limited to <see cref="Array.MaxLength"/>.
     /// </remarks>
     public async Task<byte[]> ReadBoundedAsync(
         string path, ulong offset, ulong maxBytes, uint chunkSize, CancellationToken ct)
     {
-        if (maxBytes > int.MaxValue)
-            throw new ArgumentOutOfRangeException(nameof(maxBytes), "The returned buffer cannot exceed Int32.MaxValue bytes.");
+        if (maxBytes > (ulong)Array.MaxLength)
+            throw new ArgumentOutOfRangeException(nameof(maxBytes), "The returned buffer cannot exceed Array.MaxLength bytes.");
         if (chunkSize == 0 || chunkSize > RpcRecordStream.MaxRecordLength)
             throw new ArgumentOutOfRangeException(nameof(chunkSize), "The chunk size must be within the RPC record limit.");
+        ct.ThrowIfCancellationRequested();
         if (maxBytes == 0)
             return [];
 
@@ -316,21 +320,23 @@ public sealed class NfsV4Client : IAsyncDisposable
             requestLimit = Math.Min(requestLimit, (uint)negotiatedLimit);
         }
 
+        var handle = await ResolveFileHandleAsync(path, ct);
+        var put = MakeOp(NfsV4Op.Putfh, w => w.Opaque(handle));
         using var result = new MemoryStream((int)Math.Min(maxBytes, 1024UL * 1024UL));
         var nextOffset = offset;
         while ((ulong)result.Length < maxBytes)
         {
             var requested = (uint)Math.Min((ulong)requestLimit, maxBytes - (ulong)result.Length);
-            var (chunk, eof) = await ReadChunkAsync(path, nextOffset, requested, ct);
+            var (chunk, eof) = await ReadChunkAsync([put], nextOffset, requested, ct);
             if (chunk.Length == 0)
                 break;
 
             result.Write(chunk, 0, chunk.Length);
+            if (eof || (ulong)result.Length == maxBytes)
+                break;
             if (nextOffset > ulong.MaxValue - (ulong)chunk.Length)
                 throw new NfsException("NFSv4 bounded read offset overflowed.");
             nextOffset += (ulong)chunk.Length;
-            if (eof)
-                break;
         }
 
         return result.ToArray();
@@ -493,9 +499,14 @@ public sealed class NfsV4Client : IAsyncDisposable
         EnsureCompoundOk(response, "LINK");
     }
 
-    internal async Task<byte[]> GetV42FileHandleAsync(string path, CancellationToken ct)
+    internal Task<byte[]> GetV42FileHandleAsync(string path, CancellationToken ct)
     {
         RequireV42("GETFH");
+        return ResolveFileHandleAsync(path, ct);
+    }
+
+    private async Task<byte[]> ResolveFileHandleAsync(string path, CancellationToken ct)
+    {
         var operations = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
         foreach (var component in SplitPath(path))
             operations.Add(MakeLookupOp(component));

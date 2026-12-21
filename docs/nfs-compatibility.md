@@ -2,7 +2,7 @@
 
 NfsSharp provides managed NFS protocol and client APIs for .NET. [NFSv3 over TCP](#supported-nfsv3-profile) remains the main facade. The source tree has separate [NFSv4.0](#supported-nfsv40-profile) and [NFSv4.1](#supported-nfsv41-profile) profiles for the supported direct helpers. The [limited NFSv4.2 profile](#supported-nfsv42-profile) also supports its documented helpers.
 
-This matrix describes the 2.1.0 support profiles on `net10.0`. The published 1.5.0 packages retain their experimental v4.0 designation and do not enable public v4.1 or v4.2; the .NET 9 runs below are historical evidence. The NFSv3 and Linux MIT Kerberos compatibility scope is unchanged from 1.4.0.
+This matrix describes the 2.2.0 support profiles on `net10.0`. The published 1.5.0 packages retain their experimental v4.0 designation and do not enable public v4.1 or v4.2; the .NET 9 runs below are historical evidence. The NFSv3 and Linux MIT Kerberos compatibility scope is unchanged from 1.4.0.
 
 See the [roadmap](roadmap.md) for delivery order and the [GitHub milestones](https://github.com/GaTTGeng/NfsSharp/milestones) for live progress.
 
@@ -116,7 +116,7 @@ The v4.1 profile requires [CREATE_SESSION channel negotiation](https://www.rfc-e
 | `CreateAsync` | Supported | Directory CREATE; regular file via GUARDED OPEN and CLOSE, including EXIST. Only optional mode is accepted (regular files default to 0600). Other types and attributes are unsupported. |
 | `RenameAsync`, `RemoveAsync` | Supported | Within one export: rename a file, including moving into a child directory, and remove a file or empty directory. Verified moves preserve file ID and content. No cross-file-system, replacement, or recursive removal guarantee. |
 | `ReadAsync`, `WriteAsync` | Supported | Anonymous stateid on both fixtures. One request, possibly short; the caller handles offsets/counts. Verified writes request `FileSync`; the integer WRITE result is not itself a durability guarantee. |
-| `ReadBoundedAsync` | Supported | Sequentially reads up to a caller-supplied byte bound using short-read/EOF termination. It does not create reusable open state, retry a request, or replay after connection loss. |
+| `ReadBoundedAsync` | Supported | Resolves one filehandle and reads up to the caller's byte bound. Short non-EOF replies advance by the returned byte count; only the byte bound or the server's EOF flag completes a successful call. Concurrent content changes are not a snapshot. It does not create reusable open state, retry a request, or replay after connection loss. |
 | `OpenWriteCloseAsync` | Supported | Existing regular file only. OPEN/GETFH, conditional OPEN_CONFIRM, WRITE/COMMIT and independent CLOSE. Owner sequence, confirmed stateid, verifier mismatch and cleanup on failure have dedicated wire cases. Callers must handle short writes; no automatic replay. |
 | Locks, delegations, callbacks, lease renewal, reclaim/recovery | Unsupported | No lock manager, callback service, background renewal, replay cache or reboot recovery. The client does not advertise a callback endpoint. |
 

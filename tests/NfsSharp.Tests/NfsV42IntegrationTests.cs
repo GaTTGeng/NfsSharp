@@ -51,6 +51,7 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
         await client.RenameAsync(directory, before, directory, after, ct);
         Assert.Equal(after, Assert.Single(await client.ReadDirAsync(directory, ct)).Name);
         Assert.Equal(expected, await client.ReadAsync($"{directory}/{after}", 0, (uint)expected.Length + 1, ct));
+            Assert.Equal(expected, await client.ReadBoundedAsync($"{directory}/{after}", 0, 8, 2, ct));
 
         await client.RemoveAsync(directory, after, ct);
         Assert.Empty(await client.ReadDirAsync(directory, ct));

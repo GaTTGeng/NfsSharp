@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-21
+
+### Added
+
+- Add bounded sequential NFSv4 reads with an explicit byte limit and protocol-EOF termination.
+
+### Changed
+
+- Keep bounded reads within the negotiated NFSv4.1/4.2 response capacity without reconnecting or replaying requests.
+
+
 ## [2.1.0] - 2026-12-21
 
 ### Added
