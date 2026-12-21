@@ -116,6 +116,7 @@ The v4.1 profile requires [CREATE_SESSION channel negotiation](https://www.rfc-e
 | `CreateAsync` | Supported | Directory CREATE; regular file via GUARDED OPEN and CLOSE, including EXIST. Only optional mode is accepted (regular files default to 0600). Other types and attributes are unsupported. |
 | `RenameAsync`, `RemoveAsync` | Supported | Within one export: rename a file, including moving into a child directory, and remove a file or empty directory. Verified moves preserve file ID and content. No cross-file-system, replacement, or recursive removal guarantee. |
 | `ReadAsync`, `WriteAsync` | Supported | Anonymous stateid on both fixtures. One request, possibly short; the caller handles offsets/counts. Verified writes request `FileSync`; the integer WRITE result is not itself a durability guarantee. |
+| `ReadBoundedAsync` | Supported | Sequentially reads up to a caller-supplied byte bound using short-read/EOF termination. It does not create reusable open state, retry a request, or replay after connection loss. |
 | `OpenWriteCloseAsync` | Supported | Existing regular file only. OPEN/GETFH, conditional OPEN_CONFIRM, WRITE/COMMIT and independent CLOSE. Owner sequence, confirmed stateid, verifier mismatch and cleanup on failure have dedicated wire cases. Callers must handle short writes; no automatic replay. |
 | Locks, delegations, callbacks, lease renewal, reclaim/recovery | Unsupported | No lock manager, callback service, background renewal, replay cache or reboot recovery. The client does not advertise a callback endpoint. |
 
