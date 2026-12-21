@@ -41,6 +41,11 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
+      - name: Verify .NET SDK and serviced runtime
+        run: |
+          dotnet --info
+          bash tests/verify-dotnet-toolchain.sh
+
       - name: Verify release commit is on master
         shell: bash
         run: |
@@ -90,6 +95,12 @@ jobs:
           -p:RepositoryUrl=${{ github.server_url }}/${{ github.repository }}
           -p:RepositoryBranch=${{ github.ref_name }}
           -p:RepositoryCommit=${{ github.sha }}
+
+      - name: Verify .NET 10 packages and symbols
+        run: python3 tests/verify-package-artifacts.py artifacts/packages "$PACKAGE_VERSION"
+
+      - name: Verify standalone NFSv4.2 package consumer
+        run: bash tests/verify-nfsv42-package-consumer.sh artifacts/packages
 
       - name: Upload NuGet packages
         uses: actions/upload-artifact@v7
