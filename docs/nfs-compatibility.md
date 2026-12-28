@@ -102,6 +102,12 @@ The v4.1 profile requires [CREATE_SESSION channel negotiation](https://www.rfc-e
 - **I/O and connection loss:** Only the helpers listed as Supported below, with single-request reads/writes and `FileSync` writes in the verified profile. The client retires an interrupted connection without replaying a mutation. Reconnect explicitly and inspect the result of any possibly executed mutation before retrying. The kernel restart test proves read-back with a new client after restarting that service, not power-loss durability or recovery of the old state.
 - **Outside the contract:** Raw caller-assembled COMPOUND, arbitrary attributes, symlinks/hard links, locking, delegations, a callback service, lease renewal or state reclaim, automatic reconnect/retry, Kerberos/RPCSEC_GSS, v4.1, and v4.2. See the [direct client example](getting-started.md#use-the-direct-nfsv40-client).
 
+**Opt-in filesystem I/O limits (v4.0, v4.1, v4.2):** `GetFileSystemIoLimitsAsync(path, ct)`
+requests only `maxread` and `maxwrite` for the filesystem containing the resolved object.
+Each returned limit is an unsigned 64-bit byte count. An omitted attribute is `null`, not
+zero. These are server-reported values; querying them does not change the client's request
+sizes, negotiated session limits, or the attributes requested by ordinary GETATTR and READDIR.
+
 ### NFSv4.0 client coverage
 
 [Deterministic fixtures](../tests/NfsSharp.Tests/NfsV40ConformanceTests.cs) exercise the public API over loopback with independent RFC operation and attribute numbers. [Opt-in integration](../tests/NfsSharp.Tests/NfsV40IntegrationTests.cs) exercised **NFS-Ganesha 4.3 and 6.5**, each with a disposable MEM export at `/export`, NFSv4.0 only, TCP 2049, AUTH_SYS UID/GID 0, numeric owners and an unprivileged source port. Both passed the same two API scenarios on Linux/.NET 9. This is one server family. The [repository fixture](../tests/integration/README.md#experimental-nfsv40-fixture) pins 4.3; 6.5 was a [separate run](https://github.com/GaTTGeng/NfsSharp/pull/144).

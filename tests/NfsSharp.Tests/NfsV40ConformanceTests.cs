@@ -466,6 +466,62 @@ public sealed class NfsV40ConformanceTests
         Assert.False(new NfsV4Fattr { Size = 15 }.HasAttribute(NfsV4Attr.Size));
     }, AttributeReply(null), AttributeReply(0), AttributeReply(64));
 
+    [Fact]
+    public Task FileSystemIoLimitsPreserveWidthAndDistinguishOmittedValuesFromZero() => Session(async (client, ct) =>
+    {
+        const string path = "/export/file";
+        Assert.Equal(new NfsV4IoLimits(0x100000011UL, 0x8000000000000022UL),
+            await client.GetFileSystemIoLimitsAsync(path, ct));
+        Assert.Equal(new NfsV4IoLimits(0, null), await client.GetFileSystemIoLimitsAsync(path, ct));
+        Assert.Equal(new NfsV4IoLimits(null, 0), await client.GetFileSystemIoLimitsAsync(path, ct));
+        Assert.Equal(new NfsV4IoLimits(null, null), await client.GetFileSystemIoLimitsAsync(path, ct));
+
+        // The ordinary metadata and directory operations still send their original masks.
+        var attributes = await client.GetAttributesAsync("/", ct);
+        Assert.Equal(19UL, attributes.Size);
+        Assert.False(attributes.HasAttribute(30));
+        Assert.False(attributes.HasAttribute(31));
+        Assert.Empty(await client.ReadDirAsync("/export", ct));
+    },
+    IoLimitsReply(0xC0000000, "00000001000000118000000000000022"),
+    IoLimitsReply(0x40000000, "0000000000000000"),
+    IoLimitsReply(0x80000000, "0000000000000000"),
+    IoLimitsReply(null, ""),
+    AttributeReply(19), ResolveExportDirectory(), DirectoryPage());
+
+    [Theory]
+    [InlineData(0x20000000u, "0000000000000011")] // Unrequested bit 29.
+    [InlineData(0x40000000u, "00000001")] // Fewer than eight bytes for bit 30.
+    [InlineData(0x80000000u, "000000000000000100000002")] // Extra bytes after bit 31.
+    public Task FileSystemIoLimitsRejectUnexpectedAttributeBitsOrValueLengths(uint mask, string values) =>
+        Session(async (client, ct) =>
+        {
+            await Assert.ThrowsAsync<NfsException>(() => client.GetFileSystemIoLimitsAsync("/export/file", ct));
+        }, IoLimitsReply(mask, values));
+
+    [Fact]
+    public Task FileSystemIoLimitsReportAccessDeniedInsteadOfMissingValues() => Session(async (client, ct) =>
+    {
+        var denied = await Assert.ThrowsAsync<NfsException>(() => client.GetFileSystemIoLimitsAsync("/export/file", ct));
+        Assert.Equal(13u, denied.Status);
+        Assert.Contains("GetAttr", denied.Message);
+        Assert.Equal(new NfsV4IoLimits(null, null), await client.GetFileSystemIoLimitsAsync("/export/file", ct));
+    }, Call("get-io-limits", Root, Export, Leaf, new(9, IoLimitsRequest, Error: 13)), IoLimitsReply(null, ""));
+
+    private static void IoLimitsRequest(XdrReader r)
+    {
+        Assert.Equal(1u, r.UInt());
+        Assert.Equal(0xC0000000u, r.UInt()); // MAXREAD (30), MAXWRITE (31).
+    }
+
+    private static Exchange IoLimitsReply(uint? mask, string values) =>
+        Call("get-io-limits", Root, Export, Leaf, new(9, IoLimitsRequest, w =>
+        {
+            w.UInt(mask.HasValue ? 1u : 0u);
+            if (mask is uint word) w.UInt(word);
+            w.Opaque(Convert.FromHexString(values));
+        }));
+
     private static Exchange AttributeReply(ulong? size) =>
         Call("getattr", Root, new(9, FileMask, w =>
         {

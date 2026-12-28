@@ -59,6 +59,9 @@ public sealed class NfsV40IntegrationTests(ITestOutputHelper testOutput)
             Assert.Equal(2, await client.WriteAsync(path, 2, "xt"u8.ToArray(), NfsWriteStableHow.FileSync, ct));
             Assert.Equal("text"u8.ToArray(), await client.ReadAsync(path, 0, 10, ct));
             Assert.Equal("ext"u8.ToArray(), await client.ReadBoundedAsync(path, 1, 8, 2, ct));
+            var limits = await client.GetFileSystemIoLimitsAsync(path, ct);
+            Assert.True(limits.MaxRead is > 0, "Expected the fixture to advertise MAXREAD.");
+            Assert.True(limits.MaxWrite is > 0, "Expected the fixture to advertise MAXWRITE.");
             var attr = await client.GetAttributesAsync(path, ct);
             Assert.Equal(4UL, attr.Size);
             Assert.True(attr.HasAttribute(NfsV4Attr.Size));

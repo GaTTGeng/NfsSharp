@@ -53,6 +53,9 @@ public sealed class NfsV42IntegrationTests(ITestOutputHelper output)
         Assert.Equal(expected, await client.ReadAsync($"{directory}/{after}", 0, (uint)expected.Length + 1, ct));
             Assert.Equal(expected, await client.ReadBoundedAsync($"{directory}/{after}", 0, 8, 2, ct));
 
+        var limits = await client.GetFileSystemIoLimitsAsync($"{directory}/{after}", ct);
+        Assert.True(limits.MaxRead is > 0, "Expected the fixture to advertise MAXREAD.");
+        Assert.True(limits.MaxWrite is > 0, "Expected the fixture to advertise MAXWRITE.");
         await client.RemoveAsync(directory, after, ct);
         Assert.Empty(await client.ReadDirAsync(directory, ct));
         await client.RemoveAsync(root, name, ct);
