@@ -253,8 +253,8 @@ public sealed class NfsV4Client : IAsyncDisposable
 
     /// <summary>PUTROOTFH + LOOKUP path, then GETATTR.</summary>
     /// <remarks>Use <see cref="NfsV4Fattr.HasAttribute"/> to distinguish omitted attributes from returned default values.</remarks>
-    public Task<NfsV4Fattr> GetAttributesAsync(string path, CancellationToken ct) =>
-        GetPathAttributesAsync(path, "getattr", FileAttributes, ct);
+    public async Task<NfsV4Fattr> GetAttributesAsync(string path, CancellationToken ct) =>
+        DecodeFattr(await ReadPathAttributesAsync(path, "getattr", FileAttributes, ct));
 
     /// <summary>Reads the filesystem's advertised NFSv4 READ and WRITE byte limits for the given path.</summary>
     /// <remarks>
@@ -262,13 +262,14 @@ public sealed class NfsV4Client : IAsyncDisposable
     /// </remarks>
     public async Task<NfsV4IoLimits> GetFileSystemIoLimitsAsync(string path, CancellationToken ct)
     {
-        var attributes = await GetPathAttributesAsync(path, "get-io-limits", IoLimitAttributes, ct);
+        var reply = await ReadPathAttributesAsync(path, "get-io-limits", IoLimitAttributes, ct);
+        var attributes = DecodeAttributes(reply, IoLimitAttributes);
         return new NfsV4IoLimits(
             attributes.HasAttribute(NfsV4Attr.Maxread) ? attributes.Maxread : null,
             attributes.HasAttribute(NfsV4Attr.Maxwrite) ? attributes.Maxwrite : null);
     }
 
-    private async Task<NfsV4Fattr> GetPathAttributesAsync(
+    private async Task<XdrReader> ReadPathAttributesAsync(
         string path, string tag, NfsV4Bitmap requested, CancellationToken ct)
     {
         var ops = new List<NfsV4Operation> { MakeOp(NfsV4Op.PutRootFh) };
@@ -279,8 +280,7 @@ public sealed class NfsV4Client : IAsyncDisposable
         var resp = await HelperCompoundAsync(new NfsV4CompoundRequest { Tag = tag, Operations = ops }, ct);
         EnsureCompoundOk(resp, "GETATTR");
 
-        var attrResult = resp.Results[^1];
-        return DecodeAttributes(attrResult.Data!, requested);
+        return resp.Results[^1].Data!;
     }
 
     /// <summary>PUTROOTFH + LOOKUP path, then READ. A single call can return fewer bytes than requested.</summary>
@@ -1369,6 +1369,8 @@ public sealed class NfsV4Client : IAsyncDisposable
                 writer.Raw(args);
         }
     }
+
+    private NfsV4Fattr DecodeFattr(XdrReader reader) => DecodeAttributes(reader, FileAttributes);
 
     /// <summary>Decode the understood fattr4 subset in attribute-number order, gated by the returned bitmap.</summary>
     private static NfsV4Fattr DecodeAttributes(XdrReader reader, NfsV4Bitmap requested)
