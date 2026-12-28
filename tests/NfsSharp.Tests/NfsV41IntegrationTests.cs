@@ -119,6 +119,9 @@ public sealed class NfsV41IntegrationTests
                 NfsWriteStableHow.FileSync, ct));
             Assert.Equal(expectedRead, await client.ReadAsync(dir + "/data", 0, (uint)payload.Length, ct));
             Assert.Equal(expectedRead, await client.ReadBoundedAsync(dir + "/data", 0, (uint)payload.Length, 7, ct));
+            var limits = await client.GetFileSystemIoLimitsAsync(dir + "/data", ct);
+            Assert.True(limits.MaxRead is > 0, "Expected the fixture to advertise MAXREAD.");
+            Assert.True(limits.MaxWrite is > 0, "Expected the fixture to advertise MAXWRITE.");
             var listing = await client.ReadDirAsync(dir, ct);
             Assert.Equal(entries.Append("child").Append("data").Order(), listing.Select(entry => entry.Name).Order());
             var before = Assert.Single(listing, entry => entry.Name == "data");
