@@ -395,6 +395,10 @@ public static class NfsV4Attr
     public const uint SpaceFree = 43;
     public const uint SpaceTotal = 44;
     public const uint SpaceUsed = 45;
+
+    /// <summary>The FATTR4_SYSTEM wire identifier (RFC 7531). This constant does not enable typed attribute decoding.</summary>
+    public const uint System = 46;
+
     public const uint TimeAccess = 47;
     public const uint TimeAccessSet = 48;
     public const uint TimeBackup = 49;
