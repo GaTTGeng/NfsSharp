@@ -86,7 +86,7 @@ public sealed class NfsV41IntegrationTests
     [NfsV41IntegrationFact]
     [Trait("Backend", "LinuxKernel")]
     public Task LinuxKernelReadsLiteralSymlinkBytesAcrossRename() =>
-        ExerciseReadLinkAsync(10083u); // Linux returns NFS4ERR_WRONG_TYPE (RFC 8881 §15.1.2.9).
+        ExerciseReadLinkAsync(NfsV4Status.WrongType);
 
     [NfsV41IntegrationFact]
     [Trait("Backend", "GaneshaVfs")]
