@@ -115,6 +115,11 @@ if [[ "$profile" != v40 ]]; then
     # metadata directory root-owned, and allow writes only in the fixture user's directory.
     install -d -m 0755 -o 2001 -g 2001 -- "$export_root/writable"
 fi
+if [[ "$profile" == v41-metadata ]]; then
+    install -d -m 0755 -o 2001 -g 2001 -- "$export_root/writable/readlink-fixture"
+    ln -s -- '../absent/./literal.txt' "$export_root/writable/readlink-fixture/alias"
+    touch -- "$export_root/writable/readlink-fixture/regular"
+fi
 cat > "$server_config" <<NFS_CONFIGURATION
 [nfsd]
 host = 127.0.0.1

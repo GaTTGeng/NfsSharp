@@ -53,6 +53,11 @@ if [[ "$profile" == v42 ]]; then
     ln -s -- '../absent/literal.txt' "$root/export/literal-target"
 fi
 install -d -m 0755 -o 2001 -g 2001 -- "$root/writable"
+if [[ "$profile" == v41 ]]; then
+    install -d -m 0755 -o 2001 -g 2001 -- "$root/writable/readlink-fixture"
+    ln -s -- '../absent/./literal.txt' "$root/writable/readlink-fixture/alias"
+    touch -- "$root/writable/readlink-fixture/regular"
+fi
 install -d -m 0700 -- "$state/recovery"
 systemd-run --unit "$unit" --property RuntimeMaxSec=720s \
     "$(command -v ganesha.nfsd)" -F -f "$config" -L "$state/ganesha.log" -p "$state/nfs.pid"

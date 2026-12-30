@@ -967,10 +967,11 @@ public sealed class NfsV4Client : IAsyncDisposable
     }
 
     /// <summary>Read the unmodified target bytes of a symbolic link without following it.</summary>
-    /// <remarks>NFSv4.2 only. Returned bytes are never normalized or used as a lookup path.</remarks>
+    /// <remarks>NFSv4.1 and NFSv4.2. Returned bytes are never normalized or used as a lookup path.</remarks>
     public async Task<byte[]> ReadLinkAsync(string path, CancellationToken ct = default)
     {
-        RequireV42("READLINK");
+        if (_minorVersion is not (1 or 2))
+            throw new NfsException("READLINK requires NFSv4.1 or NFSv4.2.");
         var result = await QueryPathAsync(path, "readlink", MakeOp(NfsV4Op.ReadLink), ct);
         return result.Opaque();
     }
