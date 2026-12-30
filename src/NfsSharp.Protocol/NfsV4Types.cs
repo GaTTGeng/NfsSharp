@@ -158,6 +158,7 @@ public static class NfsV4Status
     public const uint BadSlot = 10053;
     public const uint SeqMisordered = 10063;
     public const uint RetryUncachedRep = 10068;
+    public const uint WrongType = 10083;
     // NFSv4.2 server-to-server and offload statuses (RFC 7863 §2).
     public const uint PartnerNotSupp = 10088;
     public const uint PartnerNoAuth = 10089;
@@ -240,6 +241,7 @@ public static class NfsV4Status
         BadSlot => "BADSLOT",
         SeqMisordered => "SEQ_MISORDERED",
         RetryUncachedRep => "RETRY_UNCACHED_REP",
+        WrongType => "WRONG_TYPE",
         PartnerNotSupp => "PARTNER_NOTSUPP",
         PartnerNoAuth => "PARTNER_NO_AUTH",
         UnionNotSupp => "UNION_NOTSUPP",

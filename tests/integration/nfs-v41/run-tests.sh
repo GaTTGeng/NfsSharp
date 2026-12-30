@@ -39,6 +39,9 @@ else
         'NfsSharp.Tests.NfsV41IntegrationTests.PublicDirectSessionReadsAttributesAndDirectoryWithoutFallingBack'
         "NfsSharp.Tests.NfsV41IntegrationTests.$file_test"
     )
+    if [[ "$mode" == linux-kernel || "$mode" == ganesha-vfs ]]; then
+        expected+=("NfsSharp.Tests.NfsV41IntegrationTests.${backend}ReadsLiteralSymlinkBytesAcrossRename")
+    fi
 fi
 cd "$(dirname "$0")/../../.."
 mkdir -p -- "$results"

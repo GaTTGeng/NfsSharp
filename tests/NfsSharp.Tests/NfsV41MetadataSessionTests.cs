@@ -206,6 +206,35 @@ public sealed class NfsV41MetadataSessionTests
     }
 
     [Fact]
+    public async Task ReadLinkUsesTheForechannelAndRetainsOpaqueBytes()
+    {
+        byte[] target = [(byte)'.', (byte)'/', 0xff, 0xfe];
+        var readLink = Call(53, (r, w) =>
+        {
+            Assert.Equal(Session, r.FixedBytes(16));
+            Assert.Equal(1u, r.UInt());
+            Assert.Equal(0u, r.UInt());
+            Assert.Equal(0u, r.UInt());
+            Assert.False(r.Bool()); // A read-only query does not require a cached reply.
+            Assert.Equal(24u, r.UInt()); // PUTROOTFH
+            Assert.Equal(15u, r.UInt()); // LOOKUP
+            Assert.Equal("alias", r.Str());
+            Assert.Equal(27u, r.UInt()); // READLINK, no arguments
+
+            w.FixedBytes(Session);
+            foreach (var word in new uint[] { 1, 0, 0, 0, 0, 24, 0, 15, 0, 27, 0 }) w.UInt(word);
+            w.Opaque(target);
+        }, resultCount: 4);
+        var peer = new Peer(Register(), Create(), readLink, Destroy(), Release());
+        var session = await NfsV41Session.OpenAsync(peer, CancellationToken.None);
+        var reply = await session.CompoundAsync("readlink", CancellationToken.None,
+            (NfsV4Op.PutRootFh, null), (NfsV4Op.Lookup, w => w.Str("alias")), (NfsV4Op.ReadLink, null));
+        Assert.Equal(target, reply.Results[^1].Data!.Opaque());
+        await session.CloseAsync(CancellationToken.None);
+        peer.Verify();
+    }
+
+    [Fact]
     public async Task ChannelAndOperationRejectionsDoNotConsumeTheFirstSlot()
     {
         var peer = new Peer(Register(), Create(), Type(1, "export"), Destroy(), Release());

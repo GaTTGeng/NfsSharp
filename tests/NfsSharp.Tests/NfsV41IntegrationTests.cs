@@ -83,6 +83,59 @@ public sealed class NfsV41IntegrationTests
     public Task GaneshaVfsFilesystemReadsWrittenBytesBeforeAndAfterRename() =>
         ExerciseFileOperationsAsync(2001, storesData: true);
 
+    [NfsV41IntegrationFact]
+    [Trait("Backend", "LinuxKernel")]
+    public Task LinuxKernelReadsLiteralSymlinkBytesAcrossRename() =>
+        ExerciseReadLinkAsync(NfsV4Status.WrongType);
+
+    [NfsV41IntegrationFact]
+    [Trait("Backend", "GaneshaVfs")]
+    public Task GaneshaVfsReadsLiteralSymlinkBytesAcrossRename() =>
+        ExerciseReadLinkAsync(NfsV4Status.Inval);
+
+    private static async Task ExerciseReadLinkAsync(uint expectedNotLinkStatus)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = timeout.Token;
+        var options = new NfsClientOptions
+        {
+            PortmapPort = 0, UsePrivilegedSourcePort = false, UserId = 2001, GroupId = 2001,
+            CommandTimeout = TimeSpan.FromSeconds(8)
+        };
+        await using var client = await NfsV4Client.ConnectAsync("127.0.0.1", 1, options, ct);
+        const string dir = "/writable/readlink-fixture";
+        const string link = dir + "/alias";
+        var expected = "../absent/./literal.txt"u8.ToArray();
+        Assert.Equal(expected, await client.ReadLinkAsync(link, ct));
+        var notLink = await Assert.ThrowsAsync<NfsException>(() => client.ReadLinkAsync(dir + "/regular", ct));
+        Assert.Equal(expectedNotLinkStatus, notLink.Status);
+        var id = await LinkIdAsync("alias");
+
+        var moved = $"moved-{Guid.NewGuid():N}";
+        await client.RenameAsync(dir, "alias", dir, moved, ct);
+        try
+        {
+            var missing = await Assert.ThrowsAsync<NfsException>(() => client.ReadLinkAsync(link, ct));
+            Assert.Equal(NfsV4Status.NoEnt, missing.Status);
+            Assert.Equal(id, await LinkIdAsync(moved));
+            Assert.Equal(expected, await client.ReadLinkAsync(dir + "/" + moved, ct));
+        }
+        finally
+        {
+            await client.RenameAsync(dir, moved, dir, "alias", ct);
+        }
+
+        async Task<ulong> LinkIdAsync(string name)
+        {
+            var entry = Assert.Single(await client.ReadDirAsync(dir, ct), entry => entry.Name == name);
+            var attr = Assert.IsType<NfsV4Fattr>(entry.Attributes);
+            Assert.True(attr.HasAttribute(NfsV4Attr.Type));
+            Assert.Equal(NfsV4FType.Lnk, attr.Type);
+            Assert.True(attr.HasAttribute(NfsV4Attr.Fileid));
+            return attr.Fileid;
+        }
+    }
+
     private static async Task ExerciseFileOperationsAsync(uint fixtureUid, bool storesData)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(40));
