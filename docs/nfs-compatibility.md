@@ -177,7 +177,7 @@ The client sends one COMPOUND at a time and does not apply NFSv3 retries. A trun
 | `GetAttributesAsync`, `ReadDirAsync` | Root-relative lookup and bounded READDIR continuation. GETATTR returns supported present fields; READDIR requests type and file ID. No snapshot guarantee under concurrent mutation. |
 | `CreateAsync` | Directory CREATE and regular-file GUARDED OPEN/CLOSE, with EXIST for collisions. Only optional mode is accepted; regular files default to 0600. Supply an explicit mode for predictable directory permissions. |
 | `ReadAsync`, `OpenWriteCloseAsync` | Single bounded READ, and existing regular-file OPEN/WRITE/COMMIT/CLOSE with verifier validation and no automatic replay. Filesystem tests compare exact bytes. |
-| `ReadLinkAsync` (unreleased for v4.1) | Reads an existing symbolic link as literal bytes, even when its target does not exist. It does not decode, normalize or follow the target. Filesystem fixtures check the target bytes and file ID across a same-directory rename. |
+| `ReadLinkAsync` (unreleased for v4.1) | Reads an existing symbolic link as literal bytes, even when its target does not exist. It does not decode, normalize or follow the target. Filesystem fixtures check the target bytes and file ID across a same-directory rename. On a regular file the server status is preserved: Linux returns `WRONG_TYPE` and Ganesha VFS returns `INVAL`. |
 | `RenameAsync`, `RemoveAsync` | Move regular files within the same export and remove a regular file or empty directory. No cross-filesystem, replacement or recursive removal guarantee. |
 | `SecInfoAsync` | Lists server security flavors for a path; does not switch authentication. |
 

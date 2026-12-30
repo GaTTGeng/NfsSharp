@@ -85,8 +85,15 @@ public sealed class NfsV41IntegrationTests
 
     [NfsV41IntegrationFact]
     [Trait("Backend", "LinuxKernel")]
+    public Task LinuxKernelReadsLiteralSymlinkBytesAcrossRename() =>
+        ExerciseReadLinkAsync(10083u); // Linux returns NFS4ERR_WRONG_TYPE (RFC 8881 §15.1.2.9).
+
+    [NfsV41IntegrationFact]
     [Trait("Backend", "GaneshaVfs")]
-    public async Task ReadsLiteralSymlinkBytesAcrossRename()
+    public Task GaneshaVfsReadsLiteralSymlinkBytesAcrossRename() =>
+        ExerciseReadLinkAsync(NfsV4Status.Inval);
+
+    private static async Task ExerciseReadLinkAsync(uint expectedNotLinkStatus)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = timeout.Token;
@@ -101,7 +108,7 @@ public sealed class NfsV41IntegrationTests
         var expected = "../absent/./literal.txt"u8.ToArray();
         Assert.Equal(expected, await client.ReadLinkAsync(link, ct));
         var notLink = await Assert.ThrowsAsync<NfsException>(() => client.ReadLinkAsync(dir + "/regular", ct));
-        Assert.Equal(NfsV4Status.Inval, notLink.Status);
+        Assert.Equal(expectedNotLinkStatus, notLink.Status);
         var id = await LinkIdAsync("alias");
 
         var moved = $"moved-{Guid.NewGuid():N}";
